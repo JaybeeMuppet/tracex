@@ -7,3 +7,5 @@ logs/
 dbt_packages/
 .user.yml
 trace.json
+report.md
+report.json

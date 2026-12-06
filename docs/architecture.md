@@ -21,7 +21,7 @@ flowchart LR
     subgraph Engine["5. Intelligence engine"]
         TR[Tracer<br/>forward and backward,<br/>FIFO attribution, swaps,<br/>Safe owners, gas funders]
         GR[Wallet graph<br/>NetworkX]
-        RP[Report generator<br/>observed vs inferred]
+        RP[Report generator<br/>observed vs inferred,<br/>JSON and Markdown]
     end
 
     subgraph Serve["6-7. Serving"]
@@ -57,8 +57,8 @@ flowchart LR
 | 3. Transformation | dbt models and data tests (`transform/`) | Day 2, done |
 | 4. Storage | Neon Postgres, `sql/001_raw_schema.sql`, `sql/002_enrichment.sql` | Day 1, done. Day 3: prices, Safe owners |
 | 5. Intelligence engine | `tracex/engine/`: tracer, queries, wallet graph | Day 2, done. Day 3: loops, swaps, daily prices, Safe owners, gas funders, backward tracing |
-| 6. API | FastAPI | Day 3 |
-| 7. MCP server | 6 tools, resources, prompts | Day 3 |
+| 6. API | FastAPI, `tracex/api.py` ([api.md](api.md)) | Day 3, done |
+| 7. MCP server | `tracex/mcp_server.py`: 6 tools, 3 resources, 3 prompts ([mcp.md](mcp.md)) | Day 3, done |
 | 8. AI application | Claude Desktop | Day 4 |
 | 9. User interface | Streamlit dashboard | Day 4 |
 
@@ -69,3 +69,5 @@ flowchart LR
 - **Postgres (Neon) as the single store.** Transfers are relational data queried by address and block. Hosted Postgres needs no local Docker and is reachable from the deployed API.
 - **`fct_transfers` is a view, not a table.** The tracer ingests new wallets in the middle of an investigation. A view shows their transfers immediately, with no dbt run in between, and address filters still reach the raw tables' indexes.
 - **NetworkX, not Neo4j, for the graph.** Traces are bounded (a few hops, a few hundred wallets), so an in-memory graph built from Postgres is fast enough and avoids running and syncing a second database.
+
+- **One service layer for every entry point.** `tracex/service.py` holds what the CLI, the REST API and the MCP server do, so a trace started from Claude Desktop, the dashboard or the terminal gives the same answer.

@@ -9,6 +9,10 @@
     uv run python -m tracex trace 0xADDR [0xADDR..] forward trace: where the money went (--json FILE)
     uv run python -m tracex origins 0xADDRESS       backward trace: where the money came from
     uv run python -m tracex prices                  fetch daily USD prices for the days in the data
+    uv run python -m tracex report 0xADDR [0xADDR..] investigation report: report.md (--json report.json)
+
+    uv run uvicorn tracex.api:app                   REST API, docs at http://127.0.0.1:8000/docs
+    uv run python -m tracex.mcp_server              MCP server for Claude Desktop (stdio)
 """
 
 import argparse
@@ -105,36 +109,23 @@ def cmd_counterparties(settings, args):
               f"{','.join(r['assets'])[:30]:<30} {r['label'] or ''}")
 
 
-def _refresh_prices(conn) -> int:
-    """Fetch missing daily prices. Never fatal: without them, reference prices are used."""
-    from tracex.sources.prices import update_prices
-    try:
-        return update_prices(conn)
-    except Exception as exc:
-        logging.getLogger(__name__).warning("Daily prices not updated (%s). Using reference prices.", exc)
-        conn.rollback()
-        return 0
+def _options(args, direction: str):
+    from tracex.service import TraceOptions
+    return TraceOptions(direction=direction, hops=args.hops, top=args.top, min_usd=args.min_usd, asset=args.asset,
+                        stop_at=tuple(args.stop_at or ()), refresh_prices=not args.no_prices,
+                        value_date=date.fromisoformat(args.value_date) if args.value_date else None)
 
 
 def _run_trace(settings, args, direction: str):
     import json
-    from tracex.engine.trace import TraceConfig, make_ingester, trace_funds, trace_sources
-    from tracex.sources.safe import make_owner_lookup
-    config = TraceConfig(max_hops=args.hops, top_n=args.top, min_usd=args.min_usd, asset=args.asset,
-                         stop_at=tuple(args.stop_at or ()),
-                         value_date=date.fromisoformat(args.value_date) if args.value_date else None)
-    run = trace_funds if direction == "forward" else trace_sources
+    from tracex import service
     with connect(settings.database_url) as conn:
         migrate(conn)
-        client = _client(settings)
-        if not args.no_prices:
-            _refresh_prices(conn)
-        t = run(conn, args.addresses, config, ingest=make_ingester(conn, client, settings),
-                owners_lookup=make_owner_lookup(conn, client))
-        # Wallets ingested during the trace may cover new days: price them and re-run once
-        # (fast: everything is in the database now).
-        if not args.no_prices and t.stats["reference_priced_transfers"] and _refresh_prices(conn):
-            t = run(conn, args.addresses, config, ingest=None, owners_lookup=make_owner_lookup(conn, client))
+        try:
+            t = service.run_trace(conn, settings, args.addresses, _options(args, direction))
+        except service.TraceXError as exc:
+            print(f"Error: {exc}")
+            return 2
     _print_trace(t, args)
     if args.json:
         with open(args.json, "w") as f:
@@ -209,10 +200,37 @@ def cmd_origins(settings, args):
 
 
 def cmd_prices(settings, args):
+    from tracex.service import refresh_prices
     with connect(settings.database_url) as conn:
         migrate(conn)
-        added = _refresh_prices(conn)
+        added = refresh_prices(conn)
     print(f"Daily prices: {added} rows added." if added else "Daily prices already up to date.")
+
+
+def cmd_report(settings, args):
+    import json
+    from tracex import service
+    from tracex.report import build_report, to_markdown
+    with connect(settings.database_url) as conn:
+        migrate(conn)
+        try:
+            t = service.run_trace(conn, settings, args.addresses,
+                                  _options(args, "backward" if args.backward else "forward"))
+        except service.TraceXError as exc:
+            print(f"Error: {exc}")
+            return 2
+    r = build_report(t, args.title)
+    md = to_markdown(r)
+    with open(args.out, "w", encoding="utf-8") as f:
+        f.write(md)
+    print(f"Report saved to {args.out}")
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as f:
+            json.dump(r, f, indent=2)
+        print(f"Report data saved to {args.json}")
+    print("\nKey findings:")
+    for k in r["key_findings"]:
+        print(f"- {k}")
 
 
 def main():
@@ -231,7 +249,8 @@ def main():
     p.add_argument("address"); p.add_argument("--direction", default="both", choices=["in", "out", "both"])
     p.add_argument("--limit", type=int, default=20)
     for name, text in (("trace", "forward trace: where did the money from these wallets go"),
-                       ("origins", "backward trace: where did the money in these wallets come from")):
+                       ("origins", "backward trace: where did the money in these wallets come from"),
+                       ("report", "investigation report (Markdown, and JSON with --json)")):
         p = sub.add_parser(name, help=text)
         p.add_argument("addresses", nargs="+")
         p.add_argument("--hops", type=int, default=5); p.add_argument("--top", type=int, default=5)
@@ -242,6 +261,10 @@ def main():
                        help="show traced USD at this day's prices (default: when the funds first moved)")
         p.add_argument("--stop-at", nargs="*", metavar="0xADDR",
                        help="wallets already known to be part of the case: reached, not followed")
+        if name == "report":
+            p.add_argument("--out", default="report.md", help="Markdown file to write (default report.md)")
+            p.add_argument("--title")
+            p.add_argument("--backward", action="store_true", help="report where the funds came from")
     sub.add_parser("prices", help="fetch daily USD prices (DefiLlama) for the days in the data")
     p = sub.add_parser("dbt", help="run dbt (default: build) with the connection from DATABASE_URL")
     p.add_argument("dbt_args", nargs=argparse.REMAINDER)
@@ -253,7 +276,7 @@ def main():
     from tracex.engine.queries import ModelsMissing
     commands = {"migrate": cmd_migrate, "ingest": cmd_ingest, "status": cmd_status, "dbt": cmd_dbt,
                 "history": cmd_history, "counterparties": cmd_counterparties, "trace": cmd_trace,
-                "origins": cmd_origins, "prices": cmd_prices}
+                "origins": cmd_origins, "prices": cmd_prices, "report": cmd_report}
     try:
         return commands[args.command](settings, args)
     except ModelsMissing as exc:

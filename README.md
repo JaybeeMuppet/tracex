@@ -79,6 +79,18 @@ uv run python -m tracex prices                                          # daily 
 
 Very active wallets stop after `--max-rows` rows per endpoint (default 20,000) and report `partial`. Run the same command again to continue.
 
+## Reports, API and MCP
+
+```bash
+uv run python -m tracex report 0xWALLET1 0xWALLET2 --hops 6 --out report.md --json report.json
+uv run uvicorn tracex.api:app --reload        # REST API, docs at http://127.0.0.1:8000/docs
+uv run python -m tracex.mcp_server            # MCP server for Claude Desktop
+```
+
+- **Reports** keep observed facts (each with its transaction link), inferences (leads, not proof) and limits in separate sections.
+- **REST API**: wallet history, counterparties, timeline, trace, graph and report endpoints. See [docs/api.md](docs/api.md).
+- **MCP server**: 6 tools, 3 resources and 3 prompts for AI agents, with clear error messages. See [docs/mcp.md](docs/mcp.md) for the Claude Desktop setup.
+
 ## Known limits
 
 What TraceX does not do yet, and what could be built next: [docs/known-limits.md](docs/known-limits.md).
