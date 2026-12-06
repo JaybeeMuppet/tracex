@@ -5,6 +5,7 @@ flowchart LR
     subgraph Sources["1. Data sources"]
         ES[Etherscan API v2<br/>primary]
         BS[Blockscout API<br/>fallback, keyless]
+        DL[DefiLlama<br/>daily prices]
     end
 
     subgraph Ingest["2. Ingestion (Python)"]
@@ -18,7 +19,7 @@ flowchart LR
     end
 
     subgraph Engine["5. Intelligence engine"]
-        TR[Tracer<br/>multi-hop, counterparties,<br/>timeline, destinations]
+        TR[Tracer<br/>forward and backward,<br/>FIFO attribution, swaps,<br/>Safe owners, gas funders]
         GR[Wallet graph<br/>NetworkX]
         RP[Report generator<br/>observed vs inferred]
     end
@@ -36,6 +37,7 @@ flowchart LR
     ES --> EX
     BS --> EX
     EX --> IN --> RAW --> DBT --> TR
+    DL --> RAW
     TR --> GR
     TR --> RP
     TR --> API
@@ -53,8 +55,8 @@ flowchart LR
 | 1. Data sources | Etherscan (primary), Blockscout (fallback) | Day 1, done |
 | 2. Ingestion | `tracex/sources/explorer.py`, `tracex/ingest.py` | Day 1, done |
 | 3. Transformation | dbt models and data tests (`transform/`) | Day 2, done |
-| 4. Storage | Neon Postgres, `sql/001_raw_schema.sql` | Day 1, done |
-| 5. Intelligence engine | `tracex/engine/`: tracer, queries, wallet graph | Day 2, done |
+| 4. Storage | Neon Postgres, `sql/001_raw_schema.sql`, `sql/002_enrichment.sql` | Day 1, done. Day 3: prices, Safe owners |
+| 5. Intelligence engine | `tracex/engine/`: tracer, queries, wallet graph | Day 2, done. Day 3: loops, swaps, daily prices, Safe owners, gas funders, backward tracing |
 | 6. API | FastAPI | Day 3 |
 | 7. MCP server | 6 tools, resources, prompts | Day 3 |
 | 8. AI application | Claude Desktop | Day 4 |

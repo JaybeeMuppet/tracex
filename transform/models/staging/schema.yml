@@ -78,8 +78,22 @@ models:
               arguments:
                 values: [exchange, mixer, bridge, dex, service]
 
+  - name: stg_asset_prices_daily
+    description: Daily USD prices per asset from DefiLlama. Used to value each transfer at its own day's price.
+    data_tests:
+      - dbt_utils_free_unique_combination:
+          arguments:
+            columns: [asset_address, day]
+    columns:
+      - name: asset_address
+        data_tests: [not_null]
+      - name: day
+        data_tests: [not_null]
+      - name: usd_price
+        data_tests: [not_null, positive]
+
   - name: stg_asset_prices
-    description: Approximate USD reference prices, used to rank flows only.
+    description: Approximate USD reference prices, the fallback when a day has no daily price.
     columns:
       - name: asset_address
         description: Token contract, or 'eth' for native ETH.

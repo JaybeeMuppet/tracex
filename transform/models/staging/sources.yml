@@ -11,5 +11,7 @@ sources:
         description: ETH moved by contracts on an ingested wallet's behalf.
       - name: raw_token_transfers
         description: ERC-20 transfers involving an ingested wallet.
+      - name: asset_prices_daily
+        description: Daily USD prices per asset from DefiLlama, written by `tracex prices`.
       - name: wallet_ingestion_state
         description: One row per ingested wallet, with its checkpoints.

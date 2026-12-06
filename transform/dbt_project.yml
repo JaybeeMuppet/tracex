@@ -21,12 +21,22 @@ models:
 
 seeds:
   tracex:
-    +column_types:
-      address: text
-      label: text
-      detail: text
-      category: text
-      source: text
+    address_labels_manual:
+      +column_types: &label_types
+        address: text
+        label: text
+        detail: text
+        category: text
+        source: text
+    address_labels_cex:
+      +column_types: *label_types
+    address_labels_bridges:
+      +column_types: *label_types
+    known_tokens:
+      +column_types:
+        symbol: text
+        address: text
+        note: text
     asset_prices:
       +column_types:
         asset_address: text

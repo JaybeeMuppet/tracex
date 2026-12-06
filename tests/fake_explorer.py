@@ -22,6 +22,7 @@ class FakeExplorer:
         self.fail_next: dict[str, list] = {"etherscan": [], "blockscout": []}  # queued failures per provider
         self.calls: list[tuple[str, dict]] = []
         self.shuffle_within_block = False
+        self.safes: dict[str, tuple[list[str], int]] = {}   # Safe address -> (owners, threshold)
 
     def add(self, action: str, address: str, rows: list[dict]):
         self.data.setdefault((action, address.lower()), []).extend(rows)
@@ -38,6 +39,16 @@ class FakeExplorer:
             if isinstance(failure, int):
                 return httpx.Response(failure, text="error")
             return httpx.Response(200, json={"status": "0", "message": "NOTOK", "result": failure})
+
+        if q.get("action") == "eth_call":
+            safe = self.safes.get(q["to"].lower())
+            if safe is None:
+                return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "0x"})
+            owners, threshold = safe
+            if q["data"] == "0xe75235b8":
+                return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "0x" + format(threshold, "064x")})
+            words = [format(32, "064x"), format(len(owners), "064x")] + ["0" * 24 + o[2:].lower() for o in owners]
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "0x" + "".join(words)})
 
         if q.get("action") in ("eth_blockNumber", "eth_block_number"):
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": hex(self.latest_block)})

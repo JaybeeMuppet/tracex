@@ -29,8 +29,14 @@ models:
         description: Amount in native units.
         data_tests: [not_null, positive]
       - name: usd_value_approx
-        description: amount x reference price. Null for unpriced tokens. For ranking only.
+        description: amount x the USD price of the transfer's day (reference price if that day is missing). Null for unpriced tokens.
         data_tests: [non_negative]
+      - name: price_source
+        description: "'daily' (DefiLlama price of that day), 'reference' (fallback seed price) or null (unpriced)."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['daily', 'reference']
       - name: transfer_type
         description: native, internal or erc20.
         data_tests: [not_null]

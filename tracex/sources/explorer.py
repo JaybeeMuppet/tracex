@@ -176,7 +176,9 @@ class ExplorerClient:
                     log.warning("%s %s attempt %d/%d failed (%s), retrying in %.1fs",
                                 provider.name, action, attempt, self.max_attempts, error, delay)
                     self.sleep(delay)
-            log.warning("%s gave up on %s: %s", provider.name, action, last_error)
+            # A reverted eth_call just means "not a Safe": not worth a warning.
+            (log.debug if action == "eth_call" else log.warning)(
+                "%s gave up on %s: %s", provider.name, action, last_error)
             errors.append(f"{provider.name}: {last_error}")
         raise AllProvidersFailed("; ".join(errors))
 
@@ -200,6 +202,29 @@ class ExplorerClient:
             except AllProvidersFailed as exc:
                 errors.append(str(exc))
         raise AllProvidersFailed("; ".join(errors))
+
+    def eth_call(self, to: str, data: str) -> str:
+        """Read-only contract call at the latest block (Etherscan proxy module). Returns the hex result.
+
+        Only Etherscan offers this through the Etherscan-style API, so there is no fallback.
+        A plain wallet answers "0x"; a call that reverts raises AllProvidersFailed.
+        """
+        providers = [p for p in self.providers if p.name == "etherscan"]
+        if not providers:
+            raise AllProvidersFailed("eth_call needs the Etherscan provider (set ETHERSCAN_API_KEY)")
+
+        def parse(resp):
+            if not isinstance(resp, dict):
+                return "error", "bad response"
+            result = resp.get("result")
+            if isinstance(result, str) and result.startswith("0x"):
+                return "ok", result
+            if resp.get("error"):
+                return "fatal", str(resp["error"])      # reverted: not this kind of contract
+            return _classify(resp)
+
+        params = {"module": "proxy", "action": "eth_call", "to": to, "data": data, "tag": "latest"}
+        return self._call(params, parse, providers=providers)[1]
 
     def _page(self, action: str, address: str, start: int, end: int, page: int) -> tuple[str, list[dict]]:
         params = {"module": "account", "action": action, "address": address,

@@ -20,7 +20,10 @@ Blockscout (fallback)┘
 
 ### Investigation engine
 - **Multi-hop tracing** from one or more wallets: follows the value forward hop by hop, in time order, stops at exchanges, mixers, bridges and DEXs, and ranks the major destinations with their paths. See [docs/investigation-engine.md](docs/investigation-engine.md).
-- **Honest attribution**: a wallet can't pass on more stolen funds than it received. Each hop wallet's traced inflow is a budget spent first in, first out, so unrelated money moving through the same wallet later is not counted as stolen.
+- **Follows the coins, not dollars**: stolen funds are tracked as amounts of each asset, first in, first out. A wallet's own money is never counted as stolen, a DEX swap converts the stolen amount at the rate actually received, and funds that come back to an earlier wallet are followed again.
+- **Prices**: each transfer is valued at its own day's price (DefiLlama), including any token DefiLlama prices with high confidence. Spam tokens are filtered out.
+- **Backward tracing**: `origins` shows where a wallet's money came from, for example an exchange withdrawal.
+- **On-chain relations**: Safe multisig owners (shared control) and who paid each wallet's first gas.
 - **Observed vs inferred**: every traced edge is an on-chain transfer with transaction hashes. Judgements (a likely exchange deposit address, flows from two wallets meeting, a likely unlabelled service) are reported separately, each with its basis.
 - **Wallet history, counterparties and timeline**, with Etherscan evidence links.
 - **Graph analytics** (NetworkX): fund paths between wallets, connected wallets, hubs, frequently interacting pairs.
@@ -67,12 +70,18 @@ uv run python -m tracex status
 # Investigate
 uv run python -m tracex history 0xWALLET
 uv run python -m tracex counterparties 0xWALLET
-uv run python -m tracex trace 0xWALLET1 0xWALLET2 --hops 3 --top 5 --json trace.json
+uv run python -m tracex trace 0xWALLET1 0xWALLET2 --json trace.json   # where did the money go
+uv run python -m tracex origins 0xWALLET                                # where did it come from
+uv run python -m tracex prices                                          # daily USD prices (run automatically by trace)
 ```
 
-`trace` ingests every wallet it reaches on demand, so one command runs a whole investigation. Options: `--hops` (default 3), `--top` recipients followed per wallet (default 5), `--min-usd` threshold (default 100), `--asset USDT` to follow one token.
+`trace` and `origins` ingest every wallet they reach on demand, so one command runs a whole investigation. Options: `--hops` (default 5), `--top` counterparties followed per wallet (default 5), `--min-usd` threshold (default 100), `--asset USDT` to follow one token, `--no-prices` to skip the price update, `--stop-at 0xA 0xB` to stop at wallets already known to be part of the case, `--value-date YYYY-MM-DD` to show USD at another day's prices.
 
 Very active wallets stop after `--max-rows` rows per endpoint (default 20,000) and report `partial`. Run the same command again to continue.
+
+## Known limits
+
+What TraceX does not do yet, and what could be built next: [docs/known-limits.md](docs/known-limits.md).
 
 ## Tests
 

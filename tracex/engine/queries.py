@@ -131,30 +131,64 @@ def counterparties(conn, address: str, direction: str = "both", limit: int = 20)
     """, {"a": address, "limit": limit})
 
 
-def outgoing_after(conn, address: str, after: datetime | None, asset: str | None = None) -> list[dict]:
-    """Outgoing transfers of a wallet from a point in time, for the tracer."""
-    params: dict = {"a": address}
-    where = ["from_address = %(a)s", "to_address <> %(a)s", "NOT is_spam_suspect"]
-    if after is not None:
-        where.append("block_time >= %(after)s"); params["after"] = after
-    if asset:
-        where.append("(lower(asset_symbol) = lower(%(asset)s) OR asset_address = lower(%(asset)s))")
-        params["asset"] = asset
-    else:
-        where.append("is_priced")
-    return _rows(conn, f"""
-        SELECT tx_hash, block_time, to_address, to_label, to_category, asset_symbol, asset_address,
-               amount, usd_value_approx, evidence_url
-        FROM fct_transfers WHERE {' AND '.join(where)}
+def wallet_transfers(conn, address: str) -> list[dict]:
+    """Every non-spam transfer in and out of a wallet, oldest first, for the tracer.
+
+    Both directions come back together because the tracer needs them together:
+    a swap is a transfer out and a transfer in of another asset in the same
+    transaction, and backward tracing walks the incoming side.
+    """
+    return _rows(conn, """
+        SELECT transfer_id, tx_hash, block_time,
+               CASE WHEN from_address = %(a)s THEN 'out' ELSE 'in' END AS direction,
+               from_address, from_label, from_category, to_address, to_label, to_category,
+               asset_symbol, asset_address, amount, usd_value_approx, is_priced, price_source, evidence_url
+        FROM fct_transfers
+        WHERE (from_address = %(a)s OR to_address = %(a)s) AND from_address <> to_address
+          AND NOT is_spam_suspect
         ORDER BY block_time, transfer_id
-    """, params)
+    """, {"a": normalize_address(address)})
 
 
-def unpriced_outgoing_count(conn, address: str, after: datetime | None) -> int:
-    params: dict = {"a": address}
-    extra = ""
-    if after is not None:
-        extra = " AND block_time >= %(after)s"; params["after"] = after
-    rows = _rows(conn, f"SELECT count(*) AS n FROM fct_transfers WHERE from_address = %(a)s"
-                       f" AND NOT is_priced AND NOT is_spam_suspect{extra}", params)
-    return rows[0]["n"]
+def first_native_inflows(conn, addresses: list[str]) -> dict[str, dict]:
+    """The first ETH each wallet ever received: who funded it (typically its first gas money)."""
+    if not addresses:
+        return {}
+    rows = _rows(conn, """
+        SELECT DISTINCT ON (to_address)
+               to_address AS address, from_address AS funder, from_label AS funder_label,
+               from_category AS funder_category, amount, block_time, tx_hash, evidence_url
+        FROM fct_transfers
+        WHERE to_address = ANY(%(a)s) AND asset_address = 'eth' AND amount > 0
+        ORDER BY to_address, block_time, transfer_id
+    """, {"a": list(addresses)})
+    return {r["address"]: r for r in rows}
+
+
+def value_day(conn, addresses: list[str], forward: bool, since=None, until=None):
+    """The day a trace values its funds at: the first priced transfer out of the starting
+    wallets (forward), or the last priced transfer into them (backward)."""
+    if forward:
+        row = conn.execute("""SELECT min(block_time AT TIME ZONE 'UTC')::date FROM fct_transfers
+                              WHERE from_address = ANY(%s) AND is_priced AND (%s::timestamptz IS NULL OR block_time >= %s)""",
+                           (addresses, since, since)).fetchone()
+    else:
+        row = conn.execute("""SELECT max(block_time AT TIME ZONE 'UTC')::date FROM fct_transfers
+                              WHERE to_address = ANY(%s) AND is_priced AND (%s::timestamptz IS NULL OR block_time <= %s)""",
+                           (addresses, until, until)).fetchone()
+    return row[0] if row else None
+
+
+def prices_on(conn, day) -> dict:
+    """USD price per priced asset on a day: that day's price (or the nearest day that has
+    one, for tokens not moved that day), else the reference price."""
+    rows = conn.execute("""
+        WITH nearest AS (
+            SELECT DISTINCT ON (asset_address) asset_address, usd_price
+            FROM stg_asset_prices_daily
+            ORDER BY asset_address, abs(day - %s::date)
+        )
+        SELECT coalesce(n.asset_address, p.asset_address), coalesce(n.usd_price, p.usd_price)
+        FROM nearest n FULL OUTER JOIN stg_asset_prices p ON p.asset_address = n.asset_address
+    """, (day,)).fetchall()
+    return {a: price for a, price in rows}

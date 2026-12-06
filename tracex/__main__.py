@@ -6,11 +6,14 @@
     uv run python -m tracex dbt build               build and test the dbt models
     uv run python -m tracex history 0xADDRESS       a wallet's transfers
     uv run python -m tracex counterparties 0xADDRESS
-    uv run python -m tracex trace 0xADDR [0xADDR..] multi-hop fund trace (--json FILE to save it)
+    uv run python -m tracex trace 0xADDR [0xADDR..] forward trace: where the money went (--json FILE)
+    uv run python -m tracex origins 0xADDRESS       backward trace: where the money came from
+    uv run python -m tracex prices                  fetch daily USD prices for the days in the data
 """
 
 import argparse
 import logging
+from datetime import date
 import sys
 
 from tracex.config import get_settings, normalize_address
@@ -67,6 +70,8 @@ def cmd_status(settings, args):
 
 def cmd_dbt(settings, args):
     from tracex.dbt_runner import run_dbt
+    with connect(settings.database_url) as conn:
+        migrate(conn)          # dbt reads the raw tables, so they must exist first
     return run_dbt(args.dbt_args or ["build"])
 
 
@@ -100,45 +105,114 @@ def cmd_counterparties(settings, args):
               f"{','.join(r['assets'])[:30]:<30} {r['label'] or ''}")
 
 
-def _amount(value, unit: str) -> str:
-    return f"~{_usd(value)}" if unit == "USD (approx)" else f"{float(value):,.4f} {unit}"
+def _refresh_prices(conn) -> int:
+    """Fetch missing daily prices. Never fatal: without them, reference prices are used."""
+    from tracex.sources.prices import update_prices
+    try:
+        return update_prices(conn)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Daily prices not updated (%s). Using reference prices.", exc)
+        conn.rollback()
+        return 0
 
 
-def cmd_trace(settings, args):
+def _run_trace(settings, args, direction: str):
     import json
-    from tracex.engine.trace import REASONS, TraceConfig, make_ingester, trace_funds
-    config = TraceConfig(max_hops=args.hops, top_n=args.top, min_usd=args.min_usd, asset=args.asset)
+    from tracex.engine.trace import TraceConfig, make_ingester, trace_funds, trace_sources
+    from tracex.sources.safe import make_owner_lookup
+    config = TraceConfig(max_hops=args.hops, top_n=args.top, min_usd=args.min_usd, asset=args.asset,
+                         stop_at=tuple(args.stop_at or ()),
+                         value_date=date.fromisoformat(args.value_date) if args.value_date else None)
+    run = trace_funds if direction == "forward" else trace_sources
     with connect(settings.database_url) as conn:
         migrate(conn)
-        t = trace_funds(conn, args.addresses, config, ingest=make_ingester(conn, _client(settings), settings))
-    st = t.stats
-    print(f"\nTraced {st['wallets']} wallets ({st['wallets_ingested_on_demand']} ingested on demand), "
-          f"{st['transfers']} transfers, {_amount(st['traced_out_of_sources'], t.value_unit)} out of the source wallets.\n")
-    print("MAJOR DESTINATIONS")
-    print("traced = share of the stolen funds attributed here (first in, first out)")
-    print("observed = total of the transfers on the traced paths into it\n")
-    for i, d in enumerate(t.destinations[:args.top_destinations], 1):
-        name = d.label or d.inferred_label or "unlabelled"
-        amounts = ", ".join(f"{v:,.4f} {k}" for k, v in d.received.items())
-        print(f"{i}. {d.address}  {name}  hop {d.hop}")
-        print(f"   traced {_amount(d.traced_value_in, t.value_unit)}   observed ~{_usd(d.received_usd_approx)} ({amounts})")
-        print(f"   {REASONS[d.terminal_reason]}")
-        for path in t.paths_to(d.address)[:2]:
-            print("   path: " + " -> ".join(p[:10] + "..." for p in path))
-    if t.unspent:
-        print("\nFUNDS STILL SITTING (traced funds that never left)")
-        for n in t.unspent[:args.top_destinations]:
-            print(f"- {n.address}  hop {n.hop}  {_amount(n.traced_value_unspent, t.value_unit)}")
-    if t.inferences:
-        print("\nINFERENCES (not proof)")
-        for inf in t.inferences:
-            print(f"- [{inf.confidence}] {inf.statement}")
-    for note in t.notes:
-        print(f"note: {note}")
+        client = _client(settings)
+        if not args.no_prices:
+            _refresh_prices(conn)
+        t = run(conn, args.addresses, config, ingest=make_ingester(conn, client, settings),
+                owners_lookup=make_owner_lookup(conn, client))
+        # Wallets ingested during the trace may cover new days: price them and re-run once
+        # (fast: everything is in the database now).
+        if not args.no_prices and t.stats["reference_priced_transfers"] and _refresh_prices(conn):
+            t = run(conn, args.addresses, config, ingest=None, owners_lookup=make_owner_lookup(conn, client))
+    _print_trace(t, args)
     if args.json:
         with open(args.json, "w") as f:
             json.dump(t.to_dict(), f, indent=2)
         print(f"\nFull trace saved to {args.json}")
+
+
+def _short(a: str) -> str:
+    return a[:10] + "..."
+
+
+def _print_trace(t, args):
+    st, forward = t.stats, t.direction == "forward"
+
+    def amounts(d):
+        return ", ".join(f"{float(v):,.4f} {k}" for k, v in d.items() if v) or "-"
+    if forward:
+        print(f"\nTraced {st['wallets']} wallets ({st['wallets_ingested_on_demand']} ingested on demand), "
+              f"{st['transfers']} transfers, ~{_usd(st['traced_out_of_sources'])} out of the starting wallets.\n")
+        print("MAJOR DESTINATIONS")
+        print("traced   = the traced coins that reached it (first in, first out, converted only at swaps),")
+    else:
+        print(f"\nTraced back {st['wallets']} wallets ({st['wallets_ingested_on_demand']} ingested on demand), "
+              f"{st['transfers']} transfers, ~{_usd(st['traced_out_of_sources'])} into the wallet(s).\n")
+        print("ORIGINS (where the funds came from)")
+        print("traced   = the coins explained by this origin (most recent inflows first, converted only at swaps),")
+    if t.value_date:
+        print(f"           in USD at {t.value_date} prices" + (", the day the funds first moved" if forward else ""))
+    print("observed = all transfers on the traced paths into it, each at its own day's price\n")
+    for i, d in enumerate(t.destinations[:args.top_destinations], 1):
+        name = d.label or d.inferred_label or "unlabelled"
+        print(f"{i}. {d.address}  {name}  hop {d.hop}")
+        print(f"   traced   {amounts(d.traced_received)}  (~{_usd(d.traced_value_in)})")
+        print(f"   observed {amounts(d.received)}  (~{_usd(d.received_usd_approx)})")
+        print(f"   {t.explain(d.terminal_reason)}")
+        for path in t.paths_to(d.address)[:2]:
+            print("   path: " + " -> ".join(_short(p) for p in path))
+    if t.unspent:
+        print("\nFUNDS STILL SITTING (traced coins that never left)")
+        for n in t.unspent[:args.top_destinations]:
+            print(f"- {n.address}  hop {n.hop}  {amounts(n.traced_unspent)}  (~{_usd(n.traced_value_unspent)})")
+    if t.swaps:
+        print("\nSWAPS (the value stayed with the wallet in another asset)")
+        for sw in t.swaps[:10]:
+            sold = ", ".join(f"{float(x['amount']):,.4f} {x['asset_symbol']}" for x in sw.sold)
+            bought = ", ".join(f"{float(x['amount']):,.4f} {x['asset_symbol']}" for x in sw.bought)
+            print(f"- {sw.wallet}  {sw.block_time:%Y-%m-%d}  {sold} -> {bought}  {sw.evidence_url}")
+    key = [r for r in t.relations if r.notable]
+    if key:
+        print("\nRELATIONS (observed on-chain)")
+        for r in key:
+            print(f"- {r.statement}")
+    if t.inferences:
+        print("\nINFERENCES (not proof)")
+        for inf in t.inferences:
+            print(f"- [{inf.confidence}] {inf.statement}")
+    if t.unpriced:
+        print("\nUNPRICED TOKENS MOVED BY THE STARTING WALLETS (not followed: no confident price)")
+        for u in t.unpriced[:10]:
+            print(f"- {float(u['amount']):,.4f} {u['asset_symbol']}  ({u['transfers']} transfers)  {u['asset_address']}")
+        print("  Follow one with --asset <symbol or token address>.")
+    for note in t.notes:
+        print(f"note: {note}")
+
+
+def cmd_trace(settings, args):
+    return _run_trace(settings, args, "forward")
+
+
+def cmd_origins(settings, args):
+    return _run_trace(settings, args, "backward")
+
+
+def cmd_prices(settings, args):
+    with connect(settings.database_url) as conn:
+        migrate(conn)
+        added = _refresh_prices(conn)
+    print(f"Daily prices: {added} rows added." if added else "Daily prices already up to date.")
 
 
 def main():
@@ -156,11 +230,19 @@ def main():
     p = sub.add_parser("counterparties", help="a wallet's top counterparties")
     p.add_argument("address"); p.add_argument("--direction", default="both", choices=["in", "out", "both"])
     p.add_argument("--limit", type=int, default=20)
-    p = sub.add_parser("trace", help="multi-hop fund trace from one or more wallets")
-    p.add_argument("addresses", nargs="+")
-    p.add_argument("--hops", type=int, default=3); p.add_argument("--top", type=int, default=5)
-    p.add_argument("--min-usd", type=float, default=100.0); p.add_argument("--asset")
-    p.add_argument("--top-destinations", type=int, default=5); p.add_argument("--json")
+    for name, text in (("trace", "forward trace: where did the money from these wallets go"),
+                       ("origins", "backward trace: where did the money in these wallets come from")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("addresses", nargs="+")
+        p.add_argument("--hops", type=int, default=5); p.add_argument("--top", type=int, default=5)
+        p.add_argument("--min-usd", type=float, default=100.0); p.add_argument("--asset")
+        p.add_argument("--top-destinations", type=int, default=6); p.add_argument("--json")
+        p.add_argument("--no-prices", action="store_true", help="skip fetching daily prices")
+        p.add_argument("--value-date", metavar="YYYY-MM-DD",
+                       help="show traced USD at this day's prices (default: when the funds first moved)")
+        p.add_argument("--stop-at", nargs="*", metavar="0xADDR",
+                       help="wallets already known to be part of the case: reached, not followed")
+    sub.add_parser("prices", help="fetch daily USD prices (DefiLlama) for the days in the data")
     p = sub.add_parser("dbt", help="run dbt (default: build) with the connection from DATABASE_URL")
     p.add_argument("dbt_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -170,7 +252,8 @@ def main():
     settings = get_settings()
     from tracex.engine.queries import ModelsMissing
     commands = {"migrate": cmd_migrate, "ingest": cmd_ingest, "status": cmd_status, "dbt": cmd_dbt,
-                "history": cmd_history, "counterparties": cmd_counterparties, "trace": cmd_trace}
+                "history": cmd_history, "counterparties": cmd_counterparties, "trace": cmd_trace,
+                "origins": cmd_origins, "prices": cmd_prices}
     try:
         return commands[args.command](settings, args)
     except ModelsMissing as exc:

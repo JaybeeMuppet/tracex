@@ -117,3 +117,44 @@ def test_internal_keys_match_across_provider_formats():
     bs = internal_rows([("blockscout", internal_item(9, tx, A, B, "5", blockscout=True))])
     assert eth[0]["transfer_key"] == bs[0]["transfer_key"]
     assert eth[0]["tx_hash"] == bs[0]["tx_hash"] == tx
+
+
+def test_safe_owner_decoding_rejects_non_safes():
+    from tracex.sources.safe import decode_address_array
+    word = lambda n: format(n, "064x")   # noqa: E731
+    owners = decode_address_array("0x" + word(32) + word(2) + "0" * 24 + "ab" * 20 + "0" * 24 + "cd" * 20)
+    assert owners == ["0x" + "ab" * 20, "0x" + "cd" * 20]
+    assert decode_address_array("0x") is None                          # a plain wallet
+    assert decode_address_array("0x" + word(32) + word(1) + "ff" * 32) is None   # not an address
+    assert decode_address_array("0x" + word(1)) is None                # a single number, e.g. a balance
+
+
+def test_price_fetch_splits_long_ranges_and_falls_back_day_by_day():
+    from datetime import date, timedelta
+
+    import httpx
+
+    from tracex.sources import prices
+    seen = []
+
+    def handler(request):
+        path = request.url.path
+        seen.append(path)
+        if path.startswith("/chart/ethereum:"):
+            return httpx.Response(400, json={"message": "bad request"})   # chart refuses the token
+        if path.startswith("/chart/"):
+            start, span = int(request.url.params["start"]), int(request.url.params["span"])
+            return httpx.Response(200, json={"coins": {"coingecko:ethereum": {"prices": [
+                {"timestamp": start + d * 86400 + 60, "price": 3000 + d} for d in range(span)]}}})
+        ts = int(path.split("/")[3])                                       # /prices/historical/{ts}/{coins}
+        return httpx.Response(200, json={"coins": {c: {"price": 1.0, "timestamp": ts}
+                                                   for c in path.split("/")[4].split(",")}})
+    eth_days = {date(2024, 1, 1) + timedelta(d) for d in range(182)}     # Jan to June 2024
+    usdt = "0xdac17f958d2ee523a2206206994597c13d831ec7"
+    rows = prices.fetch_daily(httpx.Client(transport=httpx.MockTransport(handler)),
+                              {"eth": eth_days, usdt: {date(2024, 6, 5), date(2024, 6, 6)}})
+    eth_rows = [r for r in rows if r[0] == "eth"]
+    assert len(eth_rows) == 182 and eth_rows[0] == ("eth", date(2024, 1, 1), 3000.0)
+    assert sum(p.startswith("/chart/coingecko") for p in seen) == 2       # 182 days in two requests
+    assert [r for r in rows if r[0] == usdt] == [(usdt, date(2024, 6, 5), 1.0), (usdt, date(2024, 6, 6), 1.0)]
+    assert sum(p.startswith("/prices/historical") for p in seen) == 2     # the fallback, one call per day

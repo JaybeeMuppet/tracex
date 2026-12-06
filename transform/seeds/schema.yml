@@ -11,3 +11,13 @@ seeds:
     description: Ethereum bridge contracts from Dune Spellbook's labels_bridges_ethereum model.
   - name: asset_prices
     description: Approximate USD reference prices for major assets, used to rank flows only.
+
+  - name: known_tokens
+    description: >
+      Real contract addresses of well-known tokens. A token using one of these symbols
+      from any other contract is an imitation (address poisoning) and is marked as spam.
+    columns:
+      - name: symbol
+        data_tests: [not_null, unique]
+      - name: address
+        data_tests: [not_null]

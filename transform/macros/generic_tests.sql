@@ -19,3 +19,12 @@ where {{ column_name }} <= 0
 select {{ column_name }} from {{ model }}
 where {{ column_name }} < 0
 {% endtest %}
+
+
+{% test dbt_utils_free_unique_combination(model, columns) %}
+-- No two rows share the same combination of these columns (like dbt_utils, without the package).
+select {{ columns | join(', ') }}, count(*) as n
+from {{ model }}
+group by {{ columns | join(', ') }}
+having count(*) > 1
+{% endtest %}
