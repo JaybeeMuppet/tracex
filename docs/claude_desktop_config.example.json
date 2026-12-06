@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "tracex": {
+      "command": "wsl.exe",
+      "args": ["bash", "-lc", "cd /mnt/c/Users/johnb/tracex && uv run python -m tracex.mcp_server"]
+    }
+  }
+}
