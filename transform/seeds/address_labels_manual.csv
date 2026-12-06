@@ -1,0 +1,11 @@
+address,label,detail,category,source
+0x12d66f87a04a9e220743712ce6d9bb1b5616b8fc,Tornado Cash,0.1 ETH pool,mixer,OFAC SDN list
+0x47ce0c6ed5b0ce3d3a51fdb1c52dc66a7c3c2936,Tornado Cash,1 ETH pool,mixer,OFAC SDN list
+0x910cbd523d972eb0a6f4cae4618ad62622b39dbf,Tornado Cash,10 ETH pool,mixer,OFAC SDN list
+0xa160cdab225685da1d56aa342ad8841c3b53f291,Tornado Cash,100 ETH pool,mixer,OFAC SDN list
+0xd90e2f925da726b50c4ed8d0fb90ad053324f31b,Tornado Cash,Router,mixer,OFAC SDN list
+0x722122df12d4e14e13ac3b6895a86e84145b6967,Tornado Cash,Proxy,mixer,OFAC SDN list
+0x7a250d5630b4cf539739df2c5dacb4c659f2488d,Uniswap,V2 Router,dex,Etherscan public label
+0x3fc91a3afd70395cd496c647d5a6cc9d4b2b7fad,Uniswap,Universal Router,dex,Etherscan public label
+0x1111111254eeb25477b68fb85ed929f73a960582,1inch,Aggregation Router V5,dex,Etherscan public label
+0xf5e10380213880111522dd0efd3dbb45b9f62bcc,Chainflip,Vault,bridge,Arkham entity label (Chainflip: Vault)

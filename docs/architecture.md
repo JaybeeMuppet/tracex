@@ -50,11 +50,11 @@ flowchart LR
 
 | Layer | Component | Status |
 | --- | --- | --- |
-| 1. Data sources | Etherscan (primary), Blockscout (fallback) | Day 1 |
-| 2. Ingestion | `tracex/sources/explorer.py`, `tracex/ingest.py` | Day 1 |
-| 3. Transformation | dbt models and data tests | Day 2 |
-| 4. Storage | Neon Postgres, `sql/001_raw_schema.sql` | Day 1 |
-| 5. Intelligence engine | tracer, wallet graph | Day 2 |
+| 1. Data sources | Etherscan (primary), Blockscout (fallback) | Day 1, done |
+| 2. Ingestion | `tracex/sources/explorer.py`, `tracex/ingest.py` | Day 1, done |
+| 3. Transformation | dbt models and data tests (`transform/`) | Day 2, done |
+| 4. Storage | Neon Postgres, `sql/001_raw_schema.sql` | Day 1, done |
+| 5. Intelligence engine | `tracex/engine/`: tracer, queries, wallet graph | Day 2, done |
 | 6. API | FastAPI | Day 3 |
 | 7. MCP server | 6 tools, resources, prompts | Day 3 |
 | 8. AI application | Claude Desktop | Day 4 |
@@ -65,4 +65,5 @@ flowchart LR
 - **Explorer APIs over raw RPC for ingestion.** A wallet's full history is 3 calls per 1,000 rows, already decoded. Raw RPC would mean scanning millions of blocks of logs per wallet.
 - **Two providers.** Both speak the same Etherscan-style API, so the fallback costs one class, and a single provider outage or rate limit no longer stops ingestion.
 - **Postgres (Neon) as the single store.** Transfers are relational data queried by address and block. Hosted Postgres needs no local Docker and is reachable from the deployed API.
+- **`fct_transfers` is a view, not a table.** The tracer ingests new wallets in the middle of an investigation. A view shows their transfers immediately, with no dbt run in between, and address filters still reach the raw tables' indexes.
 - **NetworkX, not Neo4j, for the graph.** Traces are bounded (a few hops, a few hundred wallets), so an in-memory graph built from Postgres is fast enough and avoids running and syncing a second database.

@@ -1,0 +1,15 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Raw tables written by the Python loader (tracex/ingest.py). Only staging models read them.
+    schema: public
+    tables:
+      - name: raw_transactions
+        description: ETH transactions involving an ingested wallet. Provider item unchanged in payload.
+      - name: raw_internal_transfers
+        description: ETH moved by contracts on an ingested wallet's behalf.
+      - name: raw_token_transfers
+        description: ERC-20 transfers involving an ingested wallet.
+      - name: wallet_ingestion_state
+        description: One row per ingested wallet, with its checkpoints.

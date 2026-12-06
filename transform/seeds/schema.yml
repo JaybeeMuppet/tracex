@@ -1,0 +1,13 @@
+version: 2
+
+seeds:
+  - name: address_labels_manual
+    description: Hand-checked labels (mixers, DEX routers, bridges). Each row names its source.
+  - name: address_labels_cex
+    description: >
+      4,957 centralised exchange addresses (328 exchanges) from Dune Spellbook's
+      community-curated cex_evms_addresses model, the source of Dune's cex.addresses table.
+  - name: address_labels_bridges
+    description: Ethereum bridge contracts from Dune Spellbook's labels_bridges_ethereum model.
+  - name: asset_prices
+    description: Approximate USD reference prices for major assets, used to rank flows only.

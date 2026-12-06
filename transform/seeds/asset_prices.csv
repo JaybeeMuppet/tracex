@@ -1,0 +1,8 @@
+asset_address,symbol,usd_price,note
+eth,ETH,3000,approximate reference price for ranking flows only
+0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2,WETH,3000,approximate reference price for ranking flows only
+0xae7ab96520de3a18e5e111b5eaab095312d7fe84,stETH,3000,approximate reference price for ranking flows only
+0x2260fac5e5542a773aa44fbcfedf7c193bc2c599,WBTC,60000,approximate reference price for ranking flows only
+0xdac17f958d2ee523a2206206994597c13d831ec7,USDT,1,stablecoin
+0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48,USDC,1,stablecoin
+0x6b175474e89094c44da98b954eedeac495271d0f,DAI,1,stablecoin

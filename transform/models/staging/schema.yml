@@ -1,0 +1,89 @@
+version: 2
+
+models:
+  - name: stg_transactions
+    description: One row per ETH transaction involving an ingested wallet, typed and cleaned.
+    columns:
+      - name: tx_hash
+        description: Transaction hash (lowercase).
+        data_tests: [unique, not_null, valid_tx_hash]
+      - name: block_number
+        description: Block the transaction was mined in.
+        data_tests: [not_null]
+      - name: block_time
+        description: Block timestamp (UTC).
+        data_tests: [not_null]
+      - name: from_address
+        description: Sender.
+        data_tests: [not_null, valid_eth_address]
+      - name: to_address
+        description: Recipient. Null for contract creation.
+        data_tests: [valid_eth_address]
+      - name: value_eth
+        description: ETH sent, scaled from wei.
+        data_tests: [not_null, non_negative]
+      - name: is_failed
+        description: True if the transaction reverted, in which case no value moved.
+        data_tests: [not_null]
+
+  - name: stg_internal_transfers
+    description: One row per internal ETH transfer made by a contract.
+    columns:
+      - name: transfer_key
+        description: Content-derived key (see docs/schema.md).
+        data_tests: [unique, not_null]
+      - name: tx_hash
+        description: Parent transaction hash.
+        data_tests: [not_null, valid_tx_hash]
+      - name: from_address
+        description: Contract that sent the ETH.
+        data_tests: [not_null, valid_eth_address]
+      - name: value_eth
+        description: ETH moved.
+        data_tests: [not_null, non_negative]
+
+  - name: stg_token_transfers
+    description: One row per ERC-20 transfer, amount scaled by the token's decimals.
+    columns:
+      - name: transfer_key
+        description: Content-derived key (see docs/schema.md).
+        data_tests: [unique, not_null]
+      - name: tx_hash
+        description: Transaction hash.
+        data_tests: [not_null, valid_tx_hash]
+      - name: token_address
+        description: Token contract.
+        data_tests: [not_null, valid_eth_address]
+      - name: from_address
+        description: Sender.
+        data_tests: [not_null, valid_eth_address]
+      - name: to_address
+        description: Recipient.
+        data_tests: [not_null, valid_eth_address]
+      - name: amount
+        description: Tokens moved, in human units.
+        data_tests: [not_null, non_negative]
+
+  - name: stg_address_labels
+    description: Known addresses, one row each. Manual list wins over the Dune exchange list.
+    columns:
+      - name: address
+        description: Labelled address (lowercase).
+        data_tests: [unique, not_null, valid_eth_address]
+      - name: category
+        description: Kind of service. The tracer stops at every labelled address.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [exchange, mixer, bridge, dex, service]
+
+  - name: stg_asset_prices
+    description: Approximate USD reference prices, used to rank flows only.
+    columns:
+      - name: asset_address
+        description: Token contract, or 'eth' for native ETH.
+        data_tests: [unique, not_null]
+      - name: usd_price
+        description: Reference price in USD.
+        data_tests: [not_null, positive]

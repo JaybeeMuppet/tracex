@@ -4,7 +4,7 @@
 
 Capstone project, Analytic Sages Data Engineering programme (Project 05).
 
-> Status: Day 1 of 5. Ingestion layer complete. Transformation, tracing, API, MCP and dashboard are in progress.
+> Status: Day 2 of 5. Ingestion, dbt models and the investigation engine are complete. API, MCP server and dashboard are in progress.
 
 ## Architecture
 
@@ -18,6 +18,19 @@ Blockscout (fallback)┘
 
 ## What works today
 
+### Investigation engine
+- **Multi-hop tracing** from one or more wallets: follows the value forward hop by hop, in time order, stops at exchanges, mixers, bridges and DEXs, and ranks the major destinations with their paths. See [docs/investigation-engine.md](docs/investigation-engine.md).
+- **Honest attribution**: a wallet can't pass on more stolen funds than it received. Each hop wallet's traced inflow is a budget spent first in, first out, so unrelated money moving through the same wallet later is not counted as stolen.
+- **Observed vs inferred**: every traced edge is an on-chain transfer with transaction hashes. Judgements (a likely exchange deposit address, flows from two wallets meeting, a likely unlabelled service) are reported separately, each with its basis.
+- **Wallet history, counterparties and timeline**, with Etherscan evidence links.
+- **Graph analytics** (NetworkX): fund paths between wallets, connected wallets, hubs, frequently interacting pairs.
+
+### Data models (dbt, in `transform/`)
+- **Staging** parses the raw provider payloads (timestamps, decimals, failed transactions). **Intermediate** merges ETH, internal ETH and ERC-20 movements into one shape. **Marts**: `fct_transfers` (one row per transfer, with labels, approximate USD value and evidence link) and `dim_wallets`.
+- **Address labels**: 5,100 known addresses. 4,956 exchange addresses across 328 exchanges and 136 Ethereum bridge contracts, taken from [Dune Spellbook](https://github.com/duneanalytics/spellbook)'s community-curated label models (the source of Dune's `cex.addresses` table), plus a hand-checked list of Tornado Cash pools (OFAC SDN list) and DEX routers. Every label keeps its source.
+- **Data quality tests** on every layer: unique keys, valid address and hash formats, positive amounts, accepted values, and checks that no value movement is lost or duplicated.
+
+### Ingestion
 - **Ingestion** of a wallet's ETH transactions, internal transfers and ERC-20 transfers.
 - **Reliability**: Etherscan first, Blockscout as a keyless fallback; retries with backoff; throttled to Etherscan's free-tier limit of 3 calls/second.
 - **Pagination** that respects the free tier's 1,000 rows per call and never splits a block across calls.
@@ -36,6 +49,7 @@ cd tracex
 cp .env.example .env        # paste your Neon connection string and Etherscan key
 uv sync
 uv run python -m tracex migrate
+uv run python -m tracex dbt build      # builds the models and runs the data tests
 ```
 
 ## Usage
@@ -49,7 +63,14 @@ uv run python -m tracex ingest 0xWALLET1 0xWALLET2
 
 # What has been ingested
 uv run python -m tracex status
+
+# Investigate
+uv run python -m tracex history 0xWALLET
+uv run python -m tracex counterparties 0xWALLET
+uv run python -m tracex trace 0xWALLET1 0xWALLET2 --hops 3 --top 5 --json trace.json
 ```
+
+`trace` ingests every wallet it reaches on demand, so one command runs a whole investigation. Options: `--hops` (default 3), `--top` recipients followed per wallet (default 5), `--min-usd` threshold (default 100), `--asset USDT` to follow one token.
 
 Very active wallets stop after `--max-rows` rows per endpoint (default 20,000) and report `partial`. Run the same command again to continue.
 
@@ -67,14 +88,19 @@ The integration tests drop and recreate the tables: point `TEST_DATABASE_URL` at
 ```
 tracex/
 ├── sql/001_raw_schema.sql      raw tables, checkpoints, API call log
+├── transform/                  dbt project: staging, intermediate, marts, seeds, tests
 ├── tracex/
 │   ├── config.py               settings from .env, address validation
 │   ├── db.py                   connection, migrations
 │   ├── sources/explorer.py     Etherscan/Blockscout client
 │   ├── rows.py                 raw items -> rows with stable keys
 │   ├── ingest.py               idempotent, resumable wallet ingestion
+│   ├── dbt_runner.py           runs dbt with the connection from DATABASE_URL
+│   ├── engine/queries.py       history, counterparties, summaries
+│   ├── engine/trace.py         multi-hop tracing, destinations, inferences
+│   ├── engine/graph.py         NetworkX graph analytics
 │   └── __main__.py             command line
-├── tests/                      fake explorer API, unit and integration tests
+├── tests/                      fake explorer API, synthetic theft case, unit and integration tests
 └── docs/                       architecture and schema
 ```
 
@@ -87,4 +113,5 @@ tracex/
 
 - Ethereum mainnet only.
 - Token transfers include spam and fake tokens. They are stored raw and filtered in the transformation layer.
+- USD values use approximate reference prices for major assets, to rank flows only. Reports show native amounts. Unpriced tokens are not followed unless requested with `--asset`.
 - Blocks newer than the finality buffer appear on the next run.

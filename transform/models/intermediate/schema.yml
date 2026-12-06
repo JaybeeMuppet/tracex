@@ -1,0 +1,19 @@
+version: 2
+
+models:
+  - name: int_transfers
+    description: Every successful value movement (native ETH, internal ETH, ERC-20) in one shape.
+    columns:
+      - name: transfer_id
+        description: Unique id. 'eth:' + hash for native ETH, the content-derived key otherwise.
+        data_tests: [unique, not_null]
+      - name: amount
+        description: Amount moved, always above zero.
+        data_tests: [not_null, positive]
+      - name: transfer_type
+        description: native, internal or erc20.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [native, internal, erc20]

@@ -1,0 +1,49 @@
+version: 2
+
+models:
+  - name: fct_transfers
+    description: >
+      Investigation fact table. Grain: one row per value transfer. Labels for both
+      ends, approximate USD value and an Etherscan evidence link. A view, so newly
+      ingested wallets appear immediately during a trace.
+    columns:
+      - name: transfer_id
+        description: Unique transfer id.
+        data_tests: [unique, not_null]
+      - name: tx_hash
+        description: Transaction hash, the evidence reference.
+        data_tests: [not_null, valid_tx_hash]
+      - name: block_time
+        description: When it happened (UTC).
+        data_tests: [not_null]
+      - name: from_address
+        description: Sender.
+        data_tests: [not_null, valid_eth_address]
+      - name: to_address
+        description: Recipient.
+        data_tests: [not_null, valid_eth_address]
+      - name: asset_symbol
+        description: ETH or the token symbol.
+        data_tests: [not_null]
+      - name: amount
+        description: Amount in native units.
+        data_tests: [not_null, positive]
+      - name: usd_value_approx
+        description: amount x reference price. Null for unpriced tokens. For ranking only.
+        data_tests: [non_negative]
+      - name: transfer_type
+        description: native, internal or erc20.
+        data_tests: [not_null]
+      - name: evidence_url
+        description: Etherscan link to the transaction.
+        data_tests: [not_null]
+
+  - name: dim_wallets
+    description: One row per address seen in a transfer, with label, activity and whether it was ingested.
+    columns:
+      - name: address
+        description: Wallet or contract address.
+        data_tests: [unique, not_null, valid_eth_address]
+      - name: is_ingested
+        description: True if the wallet's own full history has been ingested.
+        data_tests: [not_null]

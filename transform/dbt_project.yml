@@ -1,0 +1,35 @@
+name: tracex
+version: "1.0.0"
+config-version: 2
+profile: tracex
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  tracex:
+    staging:
+      +materialized: view
+    intermediate:
+      +materialized: view
+    marts:
+      +materialized: table
+
+seeds:
+  tracex:
+    +column_types:
+      address: text
+      label: text
+      detail: text
+      category: text
+      source: text
+    asset_prices:
+      +column_types:
+        asset_address: text
+        symbol: text
+        usd_price: numeric
+        note: text

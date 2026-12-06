@@ -1,0 +1,16 @@
+# Filled from DATABASE_URL by `python -m tracex dbt ...` (see tracex/dbt_runner.py),
+# so the database secret lives only in .env.
+tracex:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('TRACEX_DB_HOST') }}"
+      port: "{{ env_var('TRACEX_DB_PORT', '5432') | as_number }}"
+      user: "{{ env_var('TRACEX_DB_USER') }}"
+      password: "{{ env_var('TRACEX_DB_PASSWORD') }}"
+      dbname: "{{ env_var('TRACEX_DB_NAME') }}"
+      sslmode: "{{ env_var('TRACEX_DB_SSLMODE', 'prefer') }}"
+      schema: public
+      threads: 4
+      connect_timeout: 20
