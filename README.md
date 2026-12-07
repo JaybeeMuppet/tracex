@@ -99,6 +99,10 @@ uv run python -m tracex.mcp_server            # MCP server for Claude Desktop
 - **REST API**: wallet history, counterparties, timeline, trace, graph and report endpoints. See [docs/api.md](docs/api.md).
 - **MCP server**: 6 tools, 3 resources and 3 prompts for AI agents, with clear error messages. See [docs/mcp.md](docs/mcp.md) for the Claude Desktop setup.
 
+## Deployment
+
+The dashboard and API run on Render (Frankfurt) next to the Neon database. See [docs/deploy.md](docs/deploy.md).
+
 ## Known limits
 
 What TraceX does not do yet, and what could be built next: [docs/known-limits.md](docs/known-limits.md).

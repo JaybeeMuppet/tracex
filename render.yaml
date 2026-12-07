@@ -1,0 +1,38 @@
+# Render Blueprint: the TraceX dashboard and API, next to the Neon database in Frankfurt.
+# In Render: New > Blueprint > pick this repository. Then fill in the secret values it asks for.
+services:
+  - type: web
+    name: tracex-dashboard
+    runtime: python
+    region: frankfurt
+    plan: free
+    buildCommand: pip install uv && uv sync --frozen --no-dev
+    startCommand: uv run --no-sync streamlit run dashboard/app.py --server.port $PORT --server.address 0.0.0.0
+    healthCheckPath: /_stcore/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DATABASE_URL          # Neon connection string (secret)
+        sync: false
+      - key: ETHERSCAN_API_KEY     # secret
+        sync: false
+      - key: TRACEX_DASHBOARD_INGEST
+        value: "0"                 # public demo: only wallets already in the database
+
+  - type: web
+    name: tracex-api
+    runtime: python
+    region: frankfurt
+    plan: free
+    buildCommand: pip install uv && uv sync --frozen --no-dev
+    startCommand: uv run --no-sync uvicorn tracex.api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DATABASE_URL
+        sync: false
+      - key: ETHERSCAN_API_KEY
+        sync: false
+      - key: TRACEX_API_INGEST
+        value: "0"
