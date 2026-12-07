@@ -59,8 +59,8 @@ flowchart LR
 | 5. Intelligence engine | `tracex/engine/`: tracer, queries, wallet graph | Day 2, done. Day 3: loops, swaps, daily prices, Safe owners, gas funders, backward tracing |
 | 6. API | FastAPI, `tracex/api.py` ([api.md](api.md)) | Day 3, done |
 | 7. MCP server | `tracex/mcp_server.py`: 6 tools, 3 resources, 3 prompts ([mcp.md](mcp.md)) | Day 3, done |
-| 8. AI application | Claude Desktop | Day 4 |
-| 9. User interface | Streamlit dashboard | Day 4 |
+| 8. AI application | Claude Desktop via the MCP server ([mcp.md](mcp.md)) | Day 4, done |
+| 9. User interface | Streamlit dashboard, `dashboard/app.py`, graph in `tracex/viz.py` | Day 4, done |
 
 ## Why these choices
 

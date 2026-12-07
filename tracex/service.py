@@ -164,6 +164,34 @@ def find_paths(t: TraceResult, target: str, k: int = 3) -> list[dict]:
     return out
 
 
+def loops(t: TraceResult) -> list[dict]:
+    """Pairs of wallets that sent traced funds to each other: money that went out and came back."""
+    pairs = {(e.from_address, e.to_address) for e in t.edges}
+    out = []
+    for a, b in sorted(pairs):
+        if (b, a) in pairs and a < b:
+            out.append({"wallets": [a, b], "statement": (
+                f"Funds went from {a} to {b} and back again. Observed totals count those transfers each "
+                "time they arrived, so a wallet in a loop can show more observed than traced. The traced "
+                "amount counts the coins once.")})
+    return out
+
+
+def value_notes(t: TraceResult) -> list[str]:
+    """Plain explanations for totals that look inconsistent but are not."""
+    notes = []
+    total = Decimal(str(t.stats["traced_out_of_sources"]))
+    if total and any(n.traced_value_in > total for n in t.destinations) or \
+            (total and sum(n.traced_value_in for n in t.destinations) > total * Decimal("1.01")):
+        notes.append("Some end points show more USD than left the starting wallets. That is not double counting: "
+                     "traced tokens were swapped later at higher prices, and the trace converts at the rate "
+                     "actually received. Token amounts are exact; USD is for comparison.")
+    if loops(t):
+        notes.append("Some funds went out and came back between the same wallets (see 'loops'). Observed totals "
+                     "include each arrival; traced amounts count the coins once.")
+    return notes
+
+
 def summarize(t: TraceResult, top: int = 10) -> dict:
     """A compact, evidence-linked summary of a trace: what an AI agent or a person needs first."""
     def money(d):
@@ -199,6 +227,8 @@ def summarize(t: TraceResult, top: int = 10) -> dict:
                                             for h in i.basis[:3]]} for i in t.inferences],
         "unpriced_tokens_not_followed": [{"symbol": u["asset_symbol"], "address": u["asset_address"],
                                           "amount": float(u["amount"])} for u in t.unpriced[:top]],
+        "loops": loops(t),
+        "reading_the_numbers": value_notes(t),
         "notes": t.notes,
         "method": ("Coins are followed asset by asset, first in, first out, and converted only at swaps "
                    "(at the swap's own rate). Tracing stops at known services. 'traced' is the stolen "

@@ -79,6 +79,14 @@ uv run python -m tracex prices                                          # daily 
 
 Very active wallets stop after `--max-rows` rows per endpoint (default 20,000) and report `partial`. Run the same command again to continue.
 
+## Dashboard
+
+```bash
+uv run streamlit run dashboard/app.py          # then open the address it prints
+```
+
+Enter wallets, choose "Where did the money go?" or "Where did it come from?", and TraceX shows an interactive flow graph (starting wallets on the left, end points on the right, coloured by type), the end points with traced and observed amounts and their evidence, a timeline, a downloadable report, and a wallet lookup. **Load the demo case** fills in the June 2024 theft. Any trace can be shared as a link: `?wallets=0x..,0x..&hops=6&value_date=2024-06-17&run=1`.
+
 ## Reports, API and MCP
 
 ```bash

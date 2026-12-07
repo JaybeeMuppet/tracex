@@ -93,6 +93,11 @@ def _key_findings(t: TraceResult, total: Decimal) -> list[str]:
         r = shared[0]
         out.append(f"{_short(r.other)} co-signs the Safe multisig {_short(r.subject)}: the two wallets are under "
                    "shared control (an on-chain fact).")
+    from tracex.service import loops
+    for lp in loops(t)[:2]:
+        a, b = lp["wallets"]
+        out.append(f"Funds went from {_short(a)} to {_short(b)} and back. Observed totals count each arrival; "
+                   "the traced amounts count the coins once.")
     if t.swaps:
         out.append(f"{_n(len(t.swaps), 'swap')} converted traced funds into other assets. The trace follows the converted amounts.")
     if t.unspent:
