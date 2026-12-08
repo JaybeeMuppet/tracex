@@ -2,13 +2,15 @@
 
     uv run python -m tracex.mcp_server          (stdio transport, as Claude Desktop launches it)
 
-Tools (6):
+Tools (8):
+    get_wallet_profile               a wallet at a glance: holdings, counterparties, swaps, contract calls
     get_wallet_transaction_history   a wallet's transfers, newest first
     get_wallet_counterparties        who a wallet transacts with, by value
     get_transaction_timeline         a wallet's transfers, oldest first
     trace_fund_movements             where the money went (forward) or came from (backward)
     trace_multi_hop_transactions     how funds got from one wallet to another, step by step
     generate_investigation_report    a full evidence-backed report in Markdown
+    analyze_wallet_graph             graph analytics: key intermediaries, hubs, shared routes
 
 Resources: tracex://methodology, tracex://limits, tracex://wallet/{address}
 Prompts:   investigate_theft, explain_wallet, source_of_funds
@@ -48,8 +50,11 @@ How to use it well:
   "where did the money go?", direction="backward" answers "where did it come from?".
 - Use trace_multi_hop_transactions to show HOW money got from one wallet to another, with
   transaction links for every step.
-- Use get_wallet_transaction_history, get_wallet_counterparties and get_transaction_timeline to
-  look closely at one wallet.
+- Use get_wallet_profile first to understand one wallet (holdings, counterparties, swaps, contract
+  calls), then get_wallet_transaction_history, get_wallet_counterparties and get_transaction_timeline
+  for detail.
+- Use analyze_wallet_graph to find the wallets funds had to pass through (key intermediaries) and
+  wallets shared by several routes.
 - Use generate_investigation_report when the user wants a write-up to keep or share.
 
 How to report results:
@@ -237,6 +242,59 @@ def generate_investigation_report(addresses: list[str], direction: str = "forwar
     with _db() as (conn, settings):
         t = service.run_trace(conn, settings, addresses, options)
     return to_markdown(build_report(t, title))
+
+
+@mcp.tool()
+@_tool_errors
+def get_wallet_profile(address: str) -> dict:
+    """A wallet at a glance: label, Safe owners, first funder, current holdings (worked out from its full
+    history, ETH checked against the live balance), top counterparties grouped by entity, recent swaps and
+    contract calls (including calls that moved no value).
+
+    Args:
+        address: Ethereum address (0x...).
+    """
+    with _db() as (conn, settings):
+        p = service.wallet_profile(conn, settings, address)
+    return service.jsonable({
+        "address": p["address"], "label": p["label"], "history_complete": p["history_complete"],
+        "safe": p["safe"], "first_funder": p["first_funder"], "summary": p["summary"],
+        "holdings": p["holdings"], "eth_balance_check": p["eth_balance_check"],
+        "top_entities": p["entities"][:10],
+        "recent_swaps": p["swaps"][:10],
+        "recent_contract_calls": [{k: c[k] for k in ("block_time", "function_name", "method_id", "contract",
+                                                     "contract_label", "value_eth", "is_failed", "evidence_url")}
+                                  for c in p["contract_calls"][:15]],
+        "note": p["holdings_note"],
+    })
+
+
+@mcp.tool()
+@_tool_errors
+def analyze_wallet_graph(addresses: list[str], mode: str = "trace", hops: int = 5) -> dict:
+    """Graph analytics with wallets as nodes and transfers as links.
+
+    mode="trace": run a forward trace from the wallets and analyse it: key intermediaries (wallets on
+    the most fund paths), wallets shared by several routes, routes to each end point, hubs and the
+    address pairs that transact most often.
+    mode="neighbourhood": analyse the wallets around the first address (two steps out, data already
+    ingested): connected wallets, key intermediaries, hubs, frequent pairs.
+
+    Args:
+        addresses: one or more wallets (0x...). Neighbourhood mode uses the first.
+        mode: "trace" or "neighbourhood".
+        hops: trace depth for mode="trace" (1-6).
+    """
+    if mode not in ("trace", "neighbourhood"):
+        raise service.TraceXError("mode must be 'trace' or 'neighbourhood'.")
+    with _db() as (conn, settings):
+        if mode == "trace":
+            t = service.run_trace(conn, settings, addresses, service.TraceOptions(hops=hops))
+            return service.jsonable(service.trace_graph_analytics(t))
+        a = service.addresses_from(addresses)[0]
+        service.ensure_ingested(conn, settings, a)
+        _, analytics = service.wallet_graph_analytics(conn, a)
+        return service.jsonable({"address": a, **analytics})
 
 
 # ----------------------------------------------------------------------------- resources

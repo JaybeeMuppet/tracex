@@ -162,3 +162,36 @@ new vis.Network(document.getElementById("graph"), {{nodes, edges}}, {{
   edges: {{arrows: {{to: {{scaleFactor: 0.6}}}}}},
 }});
 </script></body></html>"""
+
+
+def neighbourhood_html(g, seed: str, height: int = 560) -> str:
+    """A wallet and the wallets around it, as a force-directed graph (like Arkham's visualizer)."""
+    nodes = []
+    for n, d in g.nodes(data=True):
+        kind = "source" if n == seed else (d.get("category") if d.get("category") in COLORS else "wallet")
+        usd = sum(x["usd"] for _, _, x in g.in_edges(n, data=True)) + \
+            sum(x["usd"] for _, _, x in g.out_edges(n, data=True))
+        name = d.get("label") or ""
+        nodes.append({"id": n, "label": (f"{name}\n" if name else "") + _short(n),
+                      "title": f"{n}\n{name or 'unlabelled'}\n~${usd:,.0f} moved with its neighbours",
+                      "color": {"background": COLORS[kind], "border": "#ffffff" if n == seed else COLORS[kind]},
+                      "borderWidth": 3 if n == seed else 1,
+                      "size": 14 + min(22, 4 * math.log10(1 + usd / 1_000))})
+    edges = [{"from": u, "to": v, "arrows": "to",
+              "title": f"{d['transfers']} transfer(s), ~${d['usd']:,.0f}",
+              "width": 1 + min(8, 1.5 * math.log10(1 + d["usd"] / 1_000))} for u, v, d in g.edges(data=True)]
+    data = json.dumps({"nodes": nodes, "edges": edges}).replace("</", "<\\/")
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_vis_script()}
+<style>body{{margin:0;background:#111214}} #g{{width:100%;height:{height}px;border:1px solid #26282c;border-radius:10px}}</style>
+</head><body><div id="g"></div><script>
+const data = {data};
+new vis.Network(document.getElementById("g"), {{
+  nodes: new vis.DataSet(data.nodes.map(n => ({{...n, shape: "dot",
+    font: {{color: "#e8e9eb", size: 14, strokeWidth: 3, strokeColor: "#111214"}}}}))),
+  edges: new vis.DataSet(data.edges.map(e => ({{...e, color: {{color: "#5b6170", highlight: "#e8e9eb"}},
+    smooth: {{type: "continuous"}}}})))}}, {{
+  physics: {{barnesHut: {{gravitationalConstant: -9000, springLength: 170}}, stabilization: {{iterations: 300}}}},
+  interaction: {{hover: true, tooltipDelay: 120, navigationButtons: true}},
+  edges: {{arrows: {{to: {{scaleFactor: 0.6}}}}}}
+}});
+</script></body></html>"""

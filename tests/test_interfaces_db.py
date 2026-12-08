@@ -109,7 +109,8 @@ def test_mcp_exposes_six_tools_resources_and_prompts(live):
     from tracex.mcp_server import mcp
     tools = {t.name for t in asyncio.run(mcp.list_tools())}
     assert tools == {"get_wallet_transaction_history", "get_wallet_counterparties", "get_transaction_timeline",
-                     "trace_fund_movements", "trace_multi_hop_transactions", "generate_investigation_report"}
+                     "trace_fund_movements", "trace_multi_hop_transactions", "generate_investigation_report",
+                     "get_wallet_profile", "analyze_wallet_graph"}
     assert "first in, first out" in asyncio.run(mcp.read_resource("tracex://methodology"))[0].content
     wallet = json.loads(asyncio.run(mcp.read_resource(f"tracex://wallet/{s.T1}"))[0].content)
     assert wallet["ingested"] is True

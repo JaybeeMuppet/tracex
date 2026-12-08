@@ -85,7 +85,7 @@ Very active wallets stop after `--max-rows` rows per endpoint (default 20,000) a
 uv run streamlit run dashboard/app.py          # then open the address it prints
 ```
 
-Enter wallets, choose "Where did the money go?" or "Where did it come from?", and TraceX shows an interactive flow graph (starting wallets on the left, end points on the right, coloured by type), the end points with traced and observed amounts and their evidence, a timeline, a downloadable report, and a wallet lookup. **Load the demo case** fills in the June 2024 theft. Any trace can be shared as a link: `?wallets=0x..,0x..&hops=6&value_date=2024-06-17&run=1`.
+Two views. **Investigate funds**: enter wallets, choose "Where did the money go?" or "Where did it come from?", and TraceX shows an interactive flow graph (starting wallets on the left, end points on the right, coloured by type), the end points with traced and observed amounts and their evidence, graph analytics (key intermediaries, shared routes, hubs), a timeline and a downloadable report. **Wallet profile**: paste any address for an Arkham-style page with holdings (ETH checked against the live balance), a balance history chart, top counterparties grouped by entity, filterable transfers, swaps, contract calls and a neighbourhood graph, with buttons to start a trace from it. Open one directly with `?wallet=0x...`. **Load the demo case** fills in the June 2024 theft. Any trace can be shared as a link: `?wallets=0x..,0x..&hops=6&value_date=2024-06-17&run=1`.
 
 ## Reports, API and MCP
 
@@ -99,9 +99,18 @@ uv run python -m tracex.mcp_server            # MCP server for Claude Desktop
 - **REST API**: wallet history, counterparties, timeline, trace, graph and report endpoints. See [docs/api.md](docs/api.md).
 - **MCP server**: 6 tools, 3 resources and 3 prompts for AI agents, with clear error messages. See [docs/mcp.md](docs/mcp.md) for the Claude Desktop setup.
 
+## Scheduled refresh and CI
+
+- **Daily refresh** (`.github/workflows/refresh.yml`): every day GitHub Actions runs `python -m tracex refresh`, which brings every ingested wallet up to date from its own checkpoint and adds missing prices, then runs the dbt data quality tests on the live database. Add `DATABASE_URL` and `ETHERSCAN_API_KEY` as repository secrets to enable it. It also has a "Run workflow" button.
+- **Tests** (`.github/workflows/tests.yml`): the full test suite runs on every push against a throwaway Postgres, with no secrets and no real API calls.
+
 ## Deployment
 
 The dashboard and API run on Render (Frankfurt) next to the Neon database. See [docs/deploy.md](docs/deploy.md).
+
+## AI validation
+
+A real Claude Desktop session checked figure by figure against the backend: [docs/ai-validation.md](docs/ai-validation.md).
 
 ## Known limits
 

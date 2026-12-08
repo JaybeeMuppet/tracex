@@ -1,0 +1,29 @@
+# Scheduled ingestion: every day, bring every ingested wallet up to date (each one resumes from its
+# own checkpoint, so only new blocks are fetched), add missing daily prices, then run the dbt data
+# quality tests against the live database.
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   DATABASE_URL        the Neon connection string
+#   ETHERSCAN_API_KEY   the Etherscan key
+name: Daily refresh
+
+on:
+  schedule:
+    - cron: "17 3 * * *"        # 03:17 UTC every day
+  workflow_dispatch:            # and a "Run workflow" button for a manual run
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - name: Refresh wallets and prices
+        run: uv run python -m tracex refresh --older-than-hours 20
+      - name: Data quality checks (dbt tests)
+        run: uv run python -m tracex dbt test

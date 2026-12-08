@@ -112,3 +112,34 @@ def frequent_pairs(g: nx.DiGraph, k: int = 10) -> list[dict]:
     rows = [{"from_address": u, "to_address": v, "transfers": d["transfers"], "usd_approx": round(d["usd"], 2)}
             for u, v, d in g.edges(data=True)]
     return sorted(rows, key=lambda r: (r["transfers"], r["usd_approx"]), reverse=True)[:k]
+
+
+def key_intermediaries(g: nx.DiGraph, k: int = 10, exclude: set | None = None) -> list[dict]:
+    """Wallets that sit on the most fund paths (betweenness centrality): the choke points
+    funds had to pass through. Starting wallets and labelled services are left out."""
+    if g.number_of_nodes() < 3:
+        return []
+    exclude = exclude or set()
+    scores = nx.betweenness_centrality(g, normalized=True)
+    rows = [{"address": n, "label": g.nodes[n].get("label") or g.nodes[n].get("inferred_label"),
+             "score": round(s, 4), "counterparties": g.in_degree(n) + g.out_degree(n)}
+            for n, s in scores.items()
+            if s > 0 and n not in exclude and not g.nodes[n].get("category")]
+    return sorted(rows, key=lambda r: r["score"], reverse=True)[:k]
+
+
+def analyze(g: nx.DiGraph, seeds: list[str], k: int = 10) -> dict:
+    """Graph analytics in one call: size, connected groups, key intermediaries, hubs and
+    the address pairs that transact most often."""
+    seeds = [normalize_address(s) for s in seeds]
+    components = sorted(nx.connected_components(g.to_undirected()), key=len, reverse=True) if len(g) else []
+    return {
+        "wallets": g.number_of_nodes(),
+        "links": g.number_of_edges(),
+        "connected_groups": len(components),
+        "largest_group": len(components[0]) if components else 0,
+        "connected_to_start": {s: len(connected_wallets(g, s)) for s in seeds if s in g},
+        "key_intermediaries": key_intermediaries(g, k, exclude=set(seeds)),
+        "hubs": hubs(g, k),
+        "frequent_pairs": frequent_pairs(g, k),
+    }

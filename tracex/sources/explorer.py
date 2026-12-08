@@ -203,6 +203,15 @@ class ExplorerClient:
                 errors.append(str(exc))
         raise AllProvidersFailed("; ".join(errors))
 
+    def eth_balance(self, address: str) -> int:
+        """Current ETH balance in wei (Etherscan, Blockscout as fallback)."""
+        def parse(resp):
+            if isinstance(resp, dict) and str(resp.get("status")) == "1" and str(resp.get("result", "")).isdigit():
+                return "ok", int(resp["result"])
+            return _classify(resp) if isinstance(resp, dict) else ("error", "bad response")
+        params = {"module": "account", "action": "balance", "address": address, "tag": "latest"}
+        return self._call(params, parse)[1]
+
     def eth_call(self, to: str, data: str) -> str:
         """Read-only contract call at the latest block (Etherscan proxy module). Returns the hex result.
 

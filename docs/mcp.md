@@ -16,6 +16,8 @@ uv run python -m tracex.mcp_server      # stdio: this is how Claude Desktop star
 | `trace_fund_movements` | Where did the money go (forward), or where did it come from (backward)? |
 | `trace_multi_hop_transactions` | How did funds get from wallet A to wallet B, step by step? |
 | `generate_investigation_report` | A full evidence-backed report in Markdown |
+| `get_wallet_profile` | A wallet at a glance: holdings (ETH checked on-chain), counterparties by entity, swaps, contract calls |
+| `analyze_wallet_graph` | Graph analytics: key intermediaries, wallets shared by several routes, hubs, frequent pairs |
 
 ## Resources and prompts
 
@@ -32,6 +34,10 @@ uv run python -m tracex.mcp_server      # stdio: this is how Claude Desktop star
 | `source_of_funds` | Trace where a wallet's money came from |
 
 The server also sends Claude **instructions** on reporting: keep observed facts (with links) apart from inferences, quote traced amounts, explain that a service's records (not the chain) identify account holders, and never name or guess a person.
+
+## Validation
+
+A real Claude Desktop session was checked figure by figure against the backend: see [ai-validation.md](ai-validation.md).
 
 ## Errors
 

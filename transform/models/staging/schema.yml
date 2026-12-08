@@ -4,6 +4,9 @@ models:
   - name: stg_transactions
     description: One row per ETH transaction involving an ingested wallet, typed and cleaned.
     columns:
+      - name: gas_fee_eth
+        description: Gas paid by the sender in ETH (gasUsed x gasPrice), paid even by failed transactions.
+        data_tests: [not_null, non_negative]
       - name: tx_hash
         description: Transaction hash (lowercase).
         data_tests: [unique, not_null, valid_tx_hash]

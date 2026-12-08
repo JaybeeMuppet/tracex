@@ -120,6 +120,8 @@ def counterparties(conn, address: str, direction: str = "both", limit: int = 20)
                count(*) FILTER (WHERE t.direction = 'in')         AS transfers_in,
                count(*) FILTER (WHERE t.direction = 'out')        AS transfers_out,
                round(coalesce(sum(t.usd_value_approx), 0), 2)     AS usd_volume_approx,
+               round(coalesce(sum(t.usd_value_approx) FILTER (WHERE t.direction = 'in'), 0), 2)  AS usd_in_approx,
+               round(coalesce(sum(t.usd_value_approx) FILTER (WHERE t.direction = 'out'), 0), 2) AS usd_out_approx,
                array_agg(DISTINCT t.asset_symbol)                 AS assets,
                min(t.block_time)                                  AS first_seen,
                max(t.block_time)                                  AS last_seen
@@ -192,3 +194,55 @@ def prices_on(conn, day) -> dict:
         FROM nearest n FULL OUTER JOIN stg_asset_prices p ON p.asset_address = n.asset_address
     """, (day,)).fetchall()
     return {a: price for a, price in rows}
+
+
+def gas_by_day(conn, address: str) -> dict:
+    """ETH paid in gas per UTC day by transactions this wallet sent."""
+    rows = conn.execute("""
+        SELECT (block_time AT TIME ZONE 'UTC')::date, sum(gas_fee_eth)
+        FROM stg_transactions WHERE from_address = %s GROUP BY 1
+    """, (normalize_address(address),)).fetchall()
+    return {d: g for d, g in rows}
+
+
+def contract_calls(conn, address: str, limit: int = 200) -> list[dict]:
+    """Transactions this wallet sent that called a contract function or deployed a contract,
+    whether or not value moved (approvals, Safe confirmations, swaps, deployments)."""
+    return _rows(conn, """
+        SELECT t.tx_hash, t.block_time, t.to_address AS contract, l.label AS contract_label,
+               l.category AS contract_category, t.function_name, t.method_id, t.value_eth,
+               t.is_failed, t.created_contract, t.gas_fee_eth,
+               'https://etherscan.io/tx/' || t.tx_hash AS evidence_url
+        FROM stg_transactions t
+        LEFT JOIN stg_address_labels l ON l.address = t.to_address
+        WHERE t.from_address = %(a)s
+          AND (coalesce(t.method_id, '0x') <> '0x' OR t.created_contract IS NOT NULL)
+        ORDER BY t.block_time DESC
+        LIMIT %(limit)s
+    """, {"a": normalize_address(address), "limit": limit})
+
+
+def daily_prices(conn, assets: list[str]) -> dict:
+    """{asset: [(day, price), ...]} sorted by day, for valuing balances over time."""
+    if not assets:
+        return {}
+    out: dict = {}
+    for a, d, p in conn.execute("""
+        SELECT asset_address, day, usd_price FROM stg_asset_prices_daily
+        WHERE asset_address = ANY(%s) ORDER BY asset_address, day
+    """, (list(assets),)).fetchall():
+        out.setdefault(a, []).append((d, p))
+    return out
+
+
+def reference_prices(conn) -> dict:
+    return {a: p for a, p in conn.execute("SELECT asset_address, usd_price FROM stg_asset_prices").fetchall()}
+
+
+def stale_wallets(conn, older_than_hours: int = 20, limit: int = 200) -> list[str]:
+    """Wallets ingested in full whose last run is older than the given age: due a refresh."""
+    return [r[0] for r in conn.execute("""
+        SELECT address FROM wallet_ingestion_state
+        WHERE complete AND (last_run_at IS NULL OR last_run_at < now() - make_interval(hours => %s))
+        ORDER BY last_run_at NULLS FIRST LIMIT %s
+    """, (older_than_hours, limit)).fetchall()]

@@ -25,6 +25,13 @@ TraceX is honest about what it does not do. In forensics a wrong attribution can
 | **Big wallets are not ingested in full** | Wallets with more than 5,000 transfers per endpoint during a trace are treated as services | Higher limits or a warehouse source (BigQuery's public Ethereum dataset) for large wallets |
 | **Safe owners only** | Shared control is read for Safe multisigs. Other smart-contract wallets (Argent, ERC-4337 accounts) and contract deployers are not checked | Add deployer lookups and the common smart-account owner calls |
 
+## Wallet profile
+
+| Limit | Effect | Next step |
+| --- | --- | --- |
+| **Holdings are computed from transfers** | Exact for ERC-20 tokens and for ETH (gas is subtracted and the result is checked against the live balance). Rebasing tokens such as stETH drift, and a wallet too busy to ingest in full shows partial figures | Read live token balances for the top holdings |
+| **Beacon chain withdrawals and block rewards are not ingested** | A validator or builder wallet's ETH balance would not match the chain; the profile flags the mismatch | Add Etherscan's withdrawal and block-reward endpoints |
+
 ## Operations
 
 | Limit | Effect | Next step |

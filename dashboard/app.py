@@ -28,7 +28,7 @@ from tracex.config import get_settings
 from tracex.db import connect, migrate
 from tracex.engine.queries import ModelsMissing
 from tracex.report import build_report, to_markdown
-from tracex.viz import COLORS, graph_html, node_kind
+from tracex.viz import COLORS, graph_html, neighbourhood_html, node_kind
 
 log = logging.getLogger("tracex.dashboard")
 
@@ -87,6 +87,34 @@ def run_trace(addresses: tuple, direction: str, hops: int, top: int, min_usd: fl
         return service.run_trace(conn, settings, list(addresses), options, ingest=_ingest_allowed())
 
 
+VIEWS = ["Investigate funds", "Wallet profile"]
+
+
+def open_profile(address: str):
+    """Callback: show a wallet's profile (runs before widgets are drawn)."""
+    st.session_state["view"] = VIEWS[1]
+    st.session_state["profile_address"] = address
+
+
+def trace_from(address: str, direction: str):
+    """Callback: start a trace from a wallet's profile."""
+    st.session_state["view"] = VIEWS[0]
+    st.session_state["addresses"] = address
+    st.session_state["direction"] = "Where did the money go?" if direction == "forward" else "Where did it come from?"
+    st.session_state["run"] = {"addresses": (address,), "direction": direction, "hops": st.session_state.get("hops", 5),
+                               "top": 5, "min_usd": 100.0, "value_date": None, "stop_at": (), "refresh": True}
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def load_profile(address: str):
+    settings = get_settings()
+    with connect(settings.database_url) as conn:
+        migrate(conn)
+        profile = service.wallet_profile(conn, settings, address, ingest=_ingest_allowed())
+        g, analytics = service.wallet_graph_analytics(conn, profile["address"], depth=2)
+    return profile, g, analytics
+
+
 def load_demo():
     st.session_state["addresses"] = DEMO["addresses"]
     st.session_state["hops"] = DEMO["hops"]
@@ -94,10 +122,14 @@ def load_demo():
     st.session_state["value_date"] = DEMO["value_date"]
     st.session_state["direction"] = "Where did the money go?"
     st.session_state["title"] = DEMO["title"]
+    st.session_state["view"] = VIEWS[0]
 
 
 # Shareable links: ?wallets=0x..,0x..&hops=6&direction=backward&value_date=2024-06-17&stop_at=0x..&run=1
 qp = st.query_params
+if "view" not in st.session_state and qp.get("wallet"):
+    st.session_state["view"] = VIEWS[1]
+    st.session_state["profile_address"] = qp["wallet"]
 if "run" not in st.session_state and qp.get("wallets"):
     st.session_state["run"] = {
         "addresses": tuple(a for a in qp.get("wallets", "").replace(",", " ").split() if a),
@@ -119,25 +151,32 @@ if "run" not in st.session_state and qp.get("wallets"):
 with st.sidebar:
     st.markdown("### 🔎 TraceX")
     st.caption("Follow funds across Ethereum wallets, with evidence for every step.")
+    st.radio("View", VIEWS, key="view", horizontal=True, label_visibility="collapsed")
     st.button("Load the demo case", on_click=load_demo, use_container_width=True,
               help="A public June 2024 home-invasion theft (about $4.4M)")
-    with st.form("trace"):
-        st.text_area("Wallets (one per line)", key="addresses", height=110,
-                     placeholder="0x...")
-        st.radio("Question", ["Where did the money go?", "Where did it come from?"], key="direction")
-        st.slider("Hops", 1, 6, 5, key="hops", help="How far to follow the funds. 6 for long laundering chains.")
-        with st.expander("More options"):
-            st.slider("Counterparties followed per wallet", 1, 10, 5, key="top")
-            st.number_input("Ignore flows below (USD)", 0, 1_000_000, 100, step=50, key="min_usd")
-            st.checkbox("Value at a fixed date", key="use_date",
-                        help="USD at this day's prices. Default: the day the funds first moved.")
-            st.date_input("Value date", value=DEMO["value_date"], key="value_date")
-            st.text_area("Known case wallets (stop there)", key="stop_at", height=70,
-                         help="Wallets already known to be part of the case: reached, not followed further.")
-            st.text_input("Report title", key="title")
-            st.checkbox("Update daily prices", value=True, key="refresh",
-                        help="Fetch missing daily prices from DefiLlama before tracing.")
-        submitted = st.form_submit_button("Run trace", type="primary", use_container_width=True)
+    submitted = False
+    if st.session_state.get("view", VIEWS[0]) == VIEWS[1]:
+        with st.form("profile"):
+            st.text_input("Wallet address", key="profile_address", placeholder="0x...")
+            st.form_submit_button("Open profile", type="primary", use_container_width=True)
+    else:
+        with st.form("trace"):
+            st.text_area("Wallets (one per line)", key="addresses", height=110,
+                         placeholder="0x...")
+            st.radio("Question", ["Where did the money go?", "Where did it come from?"], key="direction")
+            st.slider("Hops", 1, 6, 5, key="hops", help="How far to follow the funds. 6 for long laundering chains.")
+            with st.expander("More options"):
+                st.slider("Counterparties followed per wallet", 1, 10, 5, key="top")
+                st.number_input("Ignore flows below (USD)", 0, 1_000_000, 100, step=50, key="min_usd")
+                st.checkbox("Value at a fixed date", key="use_date",
+                            help="USD at this day's prices. Default: the day the funds first moved.")
+                st.date_input("Value date", value=DEMO["value_date"], key="value_date")
+                st.text_area("Known case wallets (stop there)", key="stop_at", height=70,
+                             help="Wallets already known to be part of the case: reached, not followed further.")
+                st.text_input("Report title", key="title")
+                st.checkbox("Update daily prices", value=True, key="refresh",
+                            help="Fetch missing daily prices from DefiLlama before tracing.")
+            submitted = st.form_submit_button("Run trace", type="primary", use_container_width=True)
     st.caption("TraceX traces addresses, not people.")
 
 if submitted:
@@ -150,6 +189,203 @@ if submitted:
         "stop_at": tuple(a for a in st.session_state.get("stop_at", "").replace(",", " ").split() if a),
         "refresh": st.session_state.get("refresh", True),
     }
+
+
+# ----------------------------------------------------------------------------- wallet profile view
+
+def _fmt_day(v) -> str:
+    return str(v)[:10] if v else "-"
+
+
+def profile_view(address: str):
+    st.title("Wallet profile")
+    if not address:
+        st.markdown('<div class="tx-sub">Paste any Ethereum address in the sidebar to see its holdings, balance '
+                    'history, top counterparties, transfers, swaps and contract calls, like a wallet page on Arkham '
+                    'or Etherscan, and start a trace from it.</div>', unsafe_allow_html=True)
+        st.info("Try the Safe from the demo case: 0xd4c6f5d9e3eaaa58f9fb4d8e4b3c2d17fcf718a0")
+        st.stop()
+    try:
+        with st.spinner("Loading the wallet. A wallet seen for the first time is fetched from Etherscan first..."):
+            p, g, analytics = load_profile(address.strip())
+    except service.TraceXError as exc:
+        st.error(str(exc))
+        st.stop()
+    except Exception as exc:
+        log.exception("Profile failed")
+        st.error(f"Could not load this wallet ({type(exc).__name__}). Try again in a minute.")
+        st.stop()
+
+    a = p["address"]
+    label = p["label"]
+    pills = []
+    if label:
+        pills.append(_pill(label.get("category") or "wallet", label["label"]))
+    if p["safe"]:
+        k, n = p["safe"].get("threshold"), len(p["safe"]["owners"])
+        pills.append(_pill("bridge", f"Safe multisig {k} of {n}" if k else f"Safe multisig, {n} owners"))
+    pills.append(_pill("deposit" if p["history_complete"] else "holding",
+                       "full history" if p["history_complete"] else "partial history (very busy wallet)"))
+    st.markdown(f"### {label['label'] if label else 'Unlabelled wallet'}")
+    st.markdown(f'<span class="tx-addr">{a}</span> &nbsp; ' + " ".join(pills), unsafe_allow_html=True)
+    st.markdown(_addr_link(a, "Open on Etherscan"))
+
+    s_ = p["summary"] or {}
+    holdings_usd = sum(float(h["usd_value"]) for h in p["holdings"] if h["usd_value"] and h["usd_value"] > 0)
+    m = st.columns(6)
+    m[0].metric("Holdings now", _usd(holdings_usd))
+    m[1].metric("Received", _usd(s_.get("usd_in_approx")))
+    m[2].metric("Sent", _usd(s_.get("usd_out_approx")))
+    m[3].metric("Transfers in / out", f"{s_.get('transfers_in', 0):,} / {s_.get('transfers_out', 0):,}")
+    m[4].metric("First seen", _fmt_day(s_.get("first_seen")))
+    m[5].metric("Last seen", _fmt_day(s_.get("last_seen")))
+
+    b1, b2, _ = st.columns([1, 1, 2])
+    b1.button("Trace where its money went", on_click=trace_from, args=(a, "forward"), use_container_width=True)
+    b2.button("Trace where its money came from", on_click=trace_from, args=(a, "backward"),
+              use_container_width=True)
+
+    left, right = st.columns([2, 3])
+    with left:
+        st.markdown("**Portfolio**")
+        if p["holdings"]:
+            st.dataframe(pd.DataFrame([{
+                "asset": h["asset_symbol"], "amount": float(h["amount"]),
+                "price": float(h["usd_price"]) if h["usd_price"] is not None else None,
+                "value": float(h["usd_value"]) if h["usd_value"] is not None else None} for h in p["holdings"]]),
+                hide_index=True, use_container_width=True, column_config={
+                    "amount": st.column_config.NumberColumn(format="%.4f"),
+                    "price": st.column_config.NumberColumn(format="dollar"),
+                    "value": st.column_config.NumberColumn(format="dollar")})
+        else:
+            st.write("Empty: everything it received has moved on.")
+        if any(h["amount"] < 0 for h in p["holdings"]):
+            st.caption("⚠️ A negative amount means part of this wallet's history is missing from the data "
+                       "(for example a very busy wallet, or funds from a source TraceX does not ingest).")
+        chk = p["eth_balance_check"]
+        if chk:
+            if chk["matches"]:
+                st.caption(f"✅ ETH matches the live on-chain balance ({float(chk['eth_onchain']):,.6f} ETH).")
+            else:
+                st.caption(f"⚠️ ETH from history {float(chk['eth_from_history']):,.6f} vs on-chain "
+                           f"{float(chk['eth_onchain']):,.6f}: some history may be missing.")
+        st.caption(p["holdings_note"])
+    with right:
+        st.markdown("**Balance history (USD)**")
+        if p["balance_history"]:
+            df = pd.DataFrame(p["balance_history"]).astype({"usd": float})
+            df["day"] = pd.to_datetime(df["day"])
+            st.area_chart(df, x="day", y="usd", height=280, color="#12a594")
+        else:
+            st.write("No activity.")
+
+    rels = []
+    if p["first_funder"]:
+        f = p["first_funder"]
+        rels.append(f"First ETH came from {_addr_link(f['funder'], f['funder'])} "
+                    f"({f['funder_label'] or 'unlabelled'}) on {str(f['block_time'])[:10]}, "
+                    f"{float(f['amount']):,.4f} ETH. [tx]({f['evidence_url']})")
+    if p["safe"]:
+        rels.append("Safe owners: " + ", ".join(_addr_link(o, o) for o in p["safe"]["owners"]))
+    for r in rels:
+        st.markdown(f"- {r}")
+
+    t_cp, t_tr, t_sw, t_cc, t_net = st.tabs(["Top counterparties", "Transfers", "Swaps", "Contract calls",
+                                             "Connections"])
+    with t_cp:
+        mode = st.radio("Show", ["By entity", "By wallet"], horizontal=True, key="cp_mode")
+        flow = st.radio("Flow", ["All", "In", "Out", "Net"], horizontal=True, key="cp_flow")
+        if mode == "By entity":
+            df = pd.DataFrame([{"entity": e["entity"], "type": e["category"] or "", "wallets": e["wallets"],
+                                "transfers": e["transfers"], "in": float(e["usd_in"]), "out": float(e["usd_out"]),
+                                "net": float(e["usd_net"])} for e in p["entities"]])
+        else:
+            df = pd.DataFrame([{"wallet": c["counterparty"], "label": c["label"] or "", "type": c["category"] or "",
+                                "transfers": c["transfers"], "in": float(c["usd_in_approx"]),
+                                "out": float(c["usd_out_approx"]),
+                                "net": float(c["usd_in_approx"] - c["usd_out_approx"]),
+                                "assets": ", ".join(c["assets"] or [])} for c in p["counterparties"]])
+        if not df.empty:
+            sort_col = {"All": None, "In": "in", "Out": "out", "Net": "net"}[flow]
+            if sort_col:
+                df = df.sort_values(sort_col, ascending=False, key=abs if flow == "Net" else None)
+                if flow in ("In", "Out"):
+                    df = df[df[sort_col] > 0]
+            money = {c: st.column_config.NumberColumn(format="dollar") for c in ("in", "out", "net")}
+            st.dataframe(df, hide_index=True, use_container_width=True, height=420, column_config=money)
+    with t_tr:
+        rows = p["transfers"]
+        if rows:
+            df = pd.DataFrame([{"time (UTC)": r["block_time"], "direction": r["direction"],
+                                "counterparty": r["to_address"] if r["direction"] == "out" else r["from_address"],
+                                "label": (r["to_label"] if r["direction"] == "out" else r["from_label"]) or "",
+                                "amount": float(r["amount"]), "asset": r["asset_symbol"],
+                                "usd that day": float(r["usd_value_approx"]) if r["usd_value_approx"] is not None else None,
+                                "evidence": r["evidence_url"]} for r in rows])
+            f1, f2, f3 = st.columns(3)
+            d = f1.selectbox("Direction", ["All", "in", "out"], key="tr_dir")
+            assets = f2.multiselect("Token", sorted(df["asset"].unique()), key="tr_asset")
+            min_usd = f3.number_input("Minimum USD", 0, 100_000_000, 0, step=100, key="tr_min")
+            view = df
+            if d != "All":
+                view = view[view["direction"] == d]
+            if assets:
+                view = view[view["asset"].isin(assets)]
+            if min_usd:
+                view = view[view["usd that day"].fillna(0) >= min_usd]
+            st.caption(f"{len(view):,} of {len(df):,} transfers (spam tokens excluded).")
+            st.dataframe(view, hide_index=True, use_container_width=True, height=460, column_config={
+                "evidence": st.column_config.LinkColumn("evidence", display_text="tx"),
+                "amount": st.column_config.NumberColumn(format="%.4f"),
+                "usd that day": st.column_config.NumberColumn(format="dollar")})
+            st.download_button("Download transfers (CSV)", view.to_csv(index=False), f"{a}_transfers.csv", "text/csv")
+    with t_sw:
+        if p["swaps"]:
+            st.dataframe(pd.DataFrame([{"time (UTC)": x["block_time"], "sold": ", ".join(x["sold"]),
+                                        "bought": ", ".join(x["bought"]), "evidence": x["evidence_url"]}
+                                       for x in p["swaps"]]),
+                         hide_index=True, use_container_width=True,
+                         column_config={"evidence": st.column_config.LinkColumn("evidence", display_text="tx")})
+        else:
+            st.write("No swaps found.")
+    with t_cc:
+        st.caption("Transactions this wallet sent that called a contract function or deployed a contract, "
+                   "including calls that moved no value (approvals, Safe confirmations, deployments).")
+        if p["contract_calls"]:
+            st.dataframe(pd.DataFrame([{
+                "time (UTC)": c["block_time"], "function": c["function_name"] or c["method_id"] or "",
+                "contract": c["created_contract"] or c["contract"],
+                "contract label": c["contract_label"] or ("contract created" if c["created_contract"] else ""),
+                "ETH sent": float(c["value_eth"] or 0), "failed": c["is_failed"],
+                "gas (ETH)": float(c["gas_fee_eth"] or 0), "evidence": c["evidence_url"]}
+                for c in p["contract_calls"]]), hide_index=True, use_container_width=True, height=420,
+                column_config={"evidence": st.column_config.LinkColumn("evidence", display_text="tx"),
+                               "ETH sent": st.column_config.NumberColumn(format="%.4f"),
+                               "gas (ETH)": st.column_config.NumberColumn(format="%.6f")})
+        else:
+            st.write("No contract calls sent by this wallet.")
+    with t_net:
+        st.caption("This wallet and the wallets around it, two steps out, from data already ingested. "
+                   "Each wallet keeps its 15 biggest counterparties; known services are not expanded.")
+        components.html(neighbourhood_html(g, a), height=600, scrolling=False)
+        c1, c2 = st.columns(2)
+        with c1:
+            st.markdown("**Key intermediaries** (on the most paths between wallets)")
+            if analytics["key_intermediaries"]:
+                st.dataframe(pd.DataFrame(analytics["key_intermediaries"]), hide_index=True, use_container_width=True)
+            else:
+                st.write("None.")
+        with c2:
+            st.markdown("**Most frequent pairs**")
+            st.dataframe(pd.DataFrame(analytics["frequent_pairs"]), hide_index=True, use_container_width=True)
+    st.divider()
+    st.caption("TraceX traces addresses, not people. Holdings and balances are computed from on-chain transfers; "
+               "labels come from public lists and are not proof of identity.")
+
+
+if st.session_state.get("view", VIEWS[0]) == VIEWS[1]:
+    profile_view(st.session_state.get("profile_address", ""))
+    st.stop()
 
 # ----------------------------------------------------------------------------- header
 
@@ -209,9 +445,9 @@ with st.container(border=True):
     for k in report["key_findings"]:
         st.markdown(f"- {k}")
 
-tab_graph, tab_ends, tab_time, tab_report, tab_wallet = st.tabs(
-    ["Flow graph", "End points and evidence" if forward else "Origins and evidence", "Timeline", "Report",
-     "Wallet lookup"])
+tab_graph, tab_ends, tab_analytics, tab_time, tab_report = st.tabs(
+    ["Flow graph", "End points and evidence" if forward else "Origins and evidence", "Graph analytics",
+     "Timeline", "Report"])
 
 # ----------------------------------------------------------------------------- graph
 
@@ -238,7 +474,9 @@ with tab_graph:
             st.markdown(f"🔗 {r}")
         for i in inf:
             st.markdown(f"💡 *Inference, not proof:* {i}")
-        st.markdown(_addr_link(pick, "Open on Etherscan"))
+        c1, c2 = st.columns([1, 3])
+        c1.button("Open wallet profile", on_click=open_profile, args=(pick,), use_container_width=True)
+        c2.markdown(_addr_link(pick, "Open on Etherscan"))
 
 # ----------------------------------------------------------------------------- end points
 
@@ -317,7 +555,7 @@ with tab_time:
         st.dataframe(df, hide_index=True, use_container_width=True, height=560, column_config={
             "evidence": st.column_config.LinkColumn("evidence", display_text="tx"),
             "amount": st.column_config.NumberColumn(format="%.4f"),
-            "usd that day": st.column_config.NumberColumn(format="$%.0f")})
+            "usd that day": st.column_config.NumberColumn(format="dollar")})
         st.download_button("Download timeline (CSV)", df.to_csv(index=False), "tracex_timeline.csv", "text/csv")
     else:
         st.write("No transfers in this trace.")
@@ -334,39 +572,42 @@ with tab_report:
     with st.container(border=True):
         st.markdown(md)
 
-# ----------------------------------------------------------------------------- wallet lookup
+# ----------------------------------------------------------------------------- graph analytics
 
-with tab_wallet:
-    addr = st.text_input("Wallet address", placeholder="0x...", key="lookup")
-    if addr:
-        try:
-            settings = get_settings()
-            with connect(settings.database_url) as conn:
-                h = service.wallet_history(conn, settings, addr, 100, None, _ingest_allowed())
-                c = service.wallet_counterparties(conn, settings, addr, "both", 15, _ingest_allowed())
-        except service.TraceXError as exc:
-            st.error(str(exc))
+with tab_analytics:
+    ga = service.trace_graph_analytics(t)
+    st.caption("Wallets are nodes and transfers are links. These measures show how the funds moved through "
+               "the network, which wallets they had to pass through, and which wallets keep dealing with each other.")
+    c = st.columns(4)
+    c[0].metric("Wallets", ga["wallets"])
+    c[1].metric("Links", ga["links"])
+    c[2].metric("Connected groups", ga["connected_groups"])
+    c[3].metric("Largest group", ga["largest_group"])
+
+    def _named(rows, key="address"):
+        return [{**r, key: r[key], "label": r.get("label") or ""} for r in rows]
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**Key intermediaries**  \nWallets on the most fund paths: the choke points.")
+        if ga["key_intermediaries"]:
+            st.dataframe(pd.DataFrame(_named(ga["key_intermediaries"])), hide_index=True, use_container_width=True)
         else:
-            label = h["label"]
-            st.markdown(f"**{label['label'] if label else 'Unlabelled wallet'}** · " + _addr_link(h["address"], h["address"]))
-            s = h["summary"] or {}
-            cols = st.columns(4)
-            cols[0].metric("Transfers in / out", f"{s.get('transfers_in', 0):,} / {s.get('transfers_out', 0):,}")
-            cols[1].metric("First seen", str(s.get("first_seen") or "-")[:10])
-            cols[2].metric("Last seen", str(s.get("last_seen") or "-")[:10])
-            cols[3].metric("Counterparties", f"{s.get('counterparties', 0):,}")
-            st.markdown("**Top counterparties**")
-            st.dataframe(pd.DataFrame(service.jsonable(c["counterparties"])), hide_index=True,
-                         use_container_width=True)
-            st.markdown("**Recent transfers**")
-            st.dataframe(pd.DataFrame([{
-                "time": r["block_time"], "direction": r["direction"],
-                "counterparty": r["to_address"] if r["direction"] == "out" else r["from_address"],
-                "label": (r["to_label"] if r["direction"] == "out" else r["from_label"]) or "",
-                "amount": float(r["amount"]), "asset": r["asset_symbol"],
-                "usd": float(r["usd_value_approx"] or 0), "evidence": r["evidence_url"]} for r in h["transfers"]]),
-                hide_index=True, use_container_width=True,
-                column_config={"evidence": st.column_config.LinkColumn("evidence", display_text="tx")})
+            st.write("None.")
+        st.markdown("**Wallets shared by several routes**  \nOn the way to two or more end points.")
+        if ga["shared_route_wallets"]:
+            st.dataframe(pd.DataFrame(_named(ga["shared_route_wallets"])), hide_index=True, use_container_width=True)
+        else:
+            st.write("None: each end point was reached by its own route.")
+    with right:
+        st.markdown("**Routes to each end point**")
+        st.dataframe(pd.DataFrame([{"end point": r["name"] or r["destination"], "paths": r["paths"],
+                                    "shortest hops": r["shortest_hops"]} for r in ga["routes"]]),
+                     hide_index=True, use_container_width=True)
+        st.markdown("**Hubs**  \nMost counterparties within this trace.")
+        st.dataframe(pd.DataFrame(_named(ga["hubs"])), hide_index=True, use_container_width=True)
+    st.markdown("**Most frequent pairs**  \nAddress pairs with the most transfers between them.")
+    st.dataframe(pd.DataFrame(ga["frequent_pairs"]), hide_index=True, use_container_width=True,
+                 column_config={"usd_approx": st.column_config.NumberColumn(format="dollar")})
 
 st.divider()
 st.caption("TraceX traces addresses, not people. Observed facts link to on-chain transactions; inferences are "

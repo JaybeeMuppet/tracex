@@ -120,6 +120,45 @@ def timeline(address: str, limit: int = Query(200, ge=1, le=1000)):
         return service.jsonable(service.wallet_timeline(conn, settings, address, limit, _ingest_allowed()))
 
 
+@app.get("/wallets/{address}/profile")
+def profile(address: str):
+    """Arkham-style wallet profile: label, holdings (ETH checked on-chain), balance history, counterparties
+    by entity, transfers, swaps and contract calls."""
+    with _db() as (conn, settings):
+        p = service.wallet_profile(conn, settings, address, ingest=_ingest_allowed())
+    p["transfers"] = p["transfers"][:500]
+    return service.jsonable(p)
+
+
+@app.get("/wallets/{address}/contract-calls")
+def contract_calls(address: str, limit: int = Query(100, ge=1, le=500)):
+    """Contract functions this wallet called, including calls that moved no value."""
+    with _db() as (conn, settings):
+        a = service.addresses_from([address])[0]
+        service.ensure_ingested(conn, settings, a, _ingest_allowed())
+        from tracex.engine.queries import contract_calls as q
+        return service.jsonable({"address": a, "contract_calls": q(conn, a, limit)})
+
+
+@app.get("/wallets/{address}/graph")
+def wallet_graph(address: str, depth: int = Query(2, ge=1, le=3)):
+    """Graph analytics on a wallet's neighbourhood: connected wallets, key intermediaries, hubs, frequent pairs."""
+    with _db() as (conn, settings):
+        a = service.addresses_from([address])[0]
+        service.ensure_ingested(conn, settings, a, _ingest_allowed())
+        g, analytics = service.wallet_graph_analytics(conn, a, depth=depth)
+    return service.jsonable({"address": a, "analytics": analytics,
+                             "edges": [{"source": u, "target": v, **d} for u, v, d in g.edges(data=True)]})
+
+
+@app.post("/trace/analytics")
+def trace_analytics(req: TraceRequest):
+    """Graph analytics on a trace: key intermediaries, shared routes, routes per end point, hubs, frequent pairs."""
+    with _db() as (conn, settings):
+        t = service.run_trace(conn, settings, req.addresses, req.options(), ingest=_ingest_allowed())
+    return service.jsonable(service.trace_graph_analytics(t))
+
+
 @app.post("/trace")
 def trace(req: TraceRequest, full: bool = Query(False, description="Include every node and edge")):
     """Multi-hop trace. Returns a summary, plus the full graph with full=true."""

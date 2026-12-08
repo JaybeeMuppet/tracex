@@ -141,6 +141,8 @@ def build() -> FakeExplorer:
     eth(119, T1, S1, 20)
     swap_tx = _hash()
     sell = tx_item(124, swap_tx, S1, UNISWAP_ROUTER, str(20 * ETH))
+    sell.update(methodId="0x7ff36ab5", functionName="swapExactETHForTokens(uint256,address[],address,uint256)",
+                gasUsed="150000", gasPrice="20000000000")            # 0.003 ETH of gas
     buy = token_item(124, swap_tx, UNISWAP_POOL, S1, str(60_000 * 10 ** 6), token=USDT)
     fake.add("txlist", S1, [sell])
     fake.add("tokentx", S1, [buy])
@@ -172,6 +174,10 @@ def build() -> FakeExplorer:
     eth(340, T3, W, 5)
     eth(341, W, WETH, 5)                 # wrap: WETH's Deposit emits no Transfer event
     token(342, W, COINBASE1, 5, WETH, "WETH")
+    approve = tx_item(343, _hash(), W, LINK, "0")                     # a contract call that moves no value
+    approve.update(methodId="0x095ea7b3", functionName="approve(address spender, uint256 amount)")
+    fake.add("txlist", W, [approve])
+    fake.balances[DEP1] = ETH // 10                                     # DEP1 holds 0.1 ETH on-chain
     token(350, T3, Z1, 500, LINK, "LINK")
     token(351, Z1, BINANCE8, 500, LINK, "LINK")
     token(352, T3, Z2, 1_000, MOON, "MOON")

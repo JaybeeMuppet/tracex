@@ -15,5 +15,7 @@ select
         or coalesce(payload->>'txreceipt_status', '1') = '0'        as is_failed,
     nullif(payload->>'methodId', '')                                as method_id,
     nullif(payload->>'functionName', '')                            as function_name,
+    -- Gas paid by the sender (in ETH). Paid even when the transaction fails.
+    coalesce((payload->>'gasUsed')::numeric * (payload->>'gasPrice')::numeric, 0) / 1e18 as gas_fee_eth,
     source_provider
 from {{ source('raw', 'raw_transactions') }}

@@ -23,6 +23,7 @@ class FakeExplorer:
         self.calls: list[tuple[str, dict]] = []
         self.shuffle_within_block = False
         self.safes: dict[str, tuple[list[str], int]] = {}   # Safe address -> (owners, threshold)
+        self.balances: dict[str, int] = {}                     # address -> ETH balance in wei
 
     def add(self, action: str, address: str, rows: list[dict]):
         self.data.setdefault((action, address.lower()), []).extend(rows)
@@ -39,6 +40,10 @@ class FakeExplorer:
             if isinstance(failure, int):
                 return httpx.Response(failure, text="error")
             return httpx.Response(200, json={"status": "0", "message": "NOTOK", "result": failure})
+
+        if q.get("action") == "balance":
+            return httpx.Response(200, json={"status": "1", "message": "OK",
+                                             "result": str(self.balances.get(q["address"].lower(), 0))})
 
         if q.get("action") == "eth_call":
             safe = self.safes.get(q["to"].lower())

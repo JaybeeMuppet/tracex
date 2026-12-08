@@ -71,3 +71,5 @@ flowchart LR
 - **NetworkX, not Neo4j, for the graph.** Traces are bounded (a few hops, a few hundred wallets), so an in-memory graph built from Postgres is fast enough and avoids running and syncing a second database.
 
 - **One service layer for every entry point.** `tracex/service.py` holds what the CLI, the REST API and the MCP server do, so a trace started from Claude Desktop, the dashboard or the terminal gives the same answer.
+
+- **Scheduled ingestion.** A daily GitHub Actions job refreshes every ingested wallet from its checkpoint, adds missing prices and runs the dbt tests on the live data (`.github/workflows/refresh.yml`). A second workflow runs the test suite on every push.

@@ -12,8 +12,12 @@ Interactive docs (try every endpoint in the browser): http://127.0.0.1:8000/docs
 | GET | `/wallets/{address}/history?limit=50&asset=USDT` | A wallet's transfers, newest first, each with its Etherscan link |
 | GET | `/wallets/{address}/counterparties?direction=out&limit=20` | Who a wallet transacts with, by value, with labels |
 | GET | `/wallets/{address}/timeline?limit=200` | A wallet's transfers, oldest first |
+| GET | `/wallets/{address}/profile` | Arkham-style profile: label, holdings (ETH checked on-chain), balance history, counterparties by entity, transfers, swaps, contract calls |
+| GET | `/wallets/{address}/contract-calls?limit=100` | Contract functions the wallet called, including calls that moved no value |
+| GET | `/wallets/{address}/graph?depth=2` | Graph analytics on the wallet's neighbourhood |
 | POST | `/trace` | Multi-hop trace summary (add `?full=true` for every node and edge) |
 | POST | `/trace/graph` | The trace as nodes and edges, for the dashboard graph |
+| POST | `/trace/analytics` | Graph analytics on a trace: key intermediaries, shared routes, routes per end point, hubs, frequent pairs |
 | POST | `/report?format=json` or `?format=markdown` | Investigation report |
 
 Trace and report request body:

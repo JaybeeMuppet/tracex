@@ -250,3 +250,184 @@ def jsonable(value):
     if isinstance(value, list):
         return [jsonable(v) for v in value]
     return value
+
+
+# ----------------------------------------------------------------------------- graph analytics
+
+def trace_graph_analytics(t: TraceResult, k: int = 10) -> dict:
+    """Graph analytics on a trace: who the funds had to pass through, and how each end point
+    was reached."""
+    from tracex.engine.graph import analyze, trace_to_graph
+    g = trace_to_graph(t)
+    out = analyze(g, t.sources, k)
+    on_paths: dict[str, set] = {}
+    routes = []
+    for n in t.destinations:
+        paths = t.paths_to(n.address)
+        for p in paths:
+            for w in p[1:-1]:
+                on_paths.setdefault(w, set()).add(n.address)
+        routes.append({"destination": n.address, "name": n.label or n.inferred_label, "paths": len(paths),
+                       "shortest_hops": (len(paths[0]) - 1) if paths else None})
+    out["routes"] = routes
+    # Wallets on the way to two or more end points: where separate flows share a route.
+    out["shared_route_wallets"] = sorted(
+        ({"address": w, "label": (t.nodes[w].label or t.nodes[w].inferred_label) if w in t.nodes else None,
+          "end_points": len(d)} for w, d in on_paths.items() if len(d) >= 2),
+        key=lambda r: r["end_points"], reverse=True)[:k]
+    return out
+
+
+def wallet_graph_analytics(conn, address: str, depth: int = 2, k: int = 10) -> tuple:
+    """Graph analytics on a wallet's neighbourhood (data already ingested). Returns (graph, analytics)."""
+    from tracex.engine.graph import analyze, neighbourhood_graph
+    address = addresses_from([address])[0]
+    g = neighbourhood_graph(conn, address, depth=depth)
+    return g, analyze(g, [address], k)
+
+
+# ----------------------------------------------------------------------------- wallet profile
+
+def _swaps_from(rows: list[dict]) -> list[dict]:
+    by_tx: dict[str, list] = {}
+    for r in rows:
+        by_tx.setdefault(r["tx_hash"], []).append(r)
+    out = []
+    for tx, legs in by_tx.items():
+        sold = [r for r in legs if r["direction"] == "out"]
+        bought = [r for r in legs if r["direction"] == "in"]
+        if sold and bought and {r["asset_address"] for r in sold} != {r["asset_address"] for r in bought}:
+            out.append({"tx_hash": tx, "block_time": legs[0]["block_time"],
+                        "sold": [f"{float(r['amount']):,.4f} {r['asset_symbol']}" for r in sold],
+                        "bought": [f"{float(r['amount']):,.4f} {r['asset_symbol']}" for r in bought],
+                        "evidence_url": legs[0]["evidence_url"]})
+    return sorted(out, key=lambda s: s["block_time"], reverse=True)
+
+
+def wallet_profile(conn, settings, address: str, ingest: bool = True, verify: bool = True) -> dict:
+    """Everything about one wallet, Arkham-style: label, holdings worked out from its full history
+    (ETH checked against the chain), balance over time, counterparties by entity, transfers,
+    swaps and contract calls."""
+    from collections import defaultdict
+    from datetime import datetime, timedelta, timezone
+    address = addresses_from([address])[0]
+    ensure_ingested(conn, settings, address, ingest)
+    state = queries.ingestion_state(conn, address)
+    rows = queries.wallet_transfers(conn, address)
+    gas = queries.gas_by_day(conn, address)
+
+    # Holdings: what came in minus what went out, per asset; ETH also minus gas paid.
+    bal: dict[str, Decimal] = defaultdict(Decimal)
+    symbol: dict[str, str] = {}
+    daily: dict[str, dict] = defaultdict(lambda: defaultdict(Decimal))
+    for r in rows:
+        sign = 1 if r["direction"] == "in" else -1
+        bal[r["asset_address"]] += sign * r["amount"]
+        symbol[r["asset_address"]] = r["asset_symbol"]
+        daily[r["asset_address"]][r["block_time"].astimezone(timezone.utc).date()] += sign * r["amount"]
+    # WETH's wrap and unwrap emit no Transfer event: ETH sent to the WETH contract is WETH received,
+    # ETH received back from it is WETH given up.
+    weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+    for r in rows:
+        if r["asset_address"] == "eth" and weth in (r["to_address"], r["from_address"]):
+            sign = 1 if r["to_address"] == weth else -1
+            day = r["block_time"].astimezone(timezone.utc).date()
+            bal[weth] += sign * r["amount"]
+            daily[weth][day] += sign * r["amount"]
+            symbol.setdefault(weth, "WETH")
+    for d, g in gas.items():
+        bal["eth"] -= g
+        daily["eth"][d] -= g
+        symbol.setdefault("eth", "ETH")
+
+    assets = list(bal)
+    series = queries.daily_prices(conn, assets)
+    ref = queries.reference_prices(conn)
+
+    def latest_price(a):
+        return series[a][-1][1] if a in series else ref.get(a)
+    holdings = []
+    for a, amount in bal.items():
+        if abs(amount) < Decimal("0.000001"):
+            continue
+        price = latest_price(a)
+        holdings.append({"asset_symbol": symbol[a], "asset_address": a, "amount": amount,
+                         "usd_price": price, "usd_value": (amount * Decimal(str(price))) if price is not None else None})
+    holdings.sort(key=lambda h: h["usd_value"] if h["usd_value"] is not None else Decimal(-1), reverse=True)
+
+    # Balance history in USD: each day's running balance per asset at that day's price.
+    history = []
+    days = sorted({d for per in daily.values() for d in per})
+    if days:
+        start, end = days[0], datetime.now(timezone.utc).date()
+        running: dict[str, Decimal] = defaultdict(Decimal)
+        price_idx = {a: 0 for a in series}
+        last_price = {a: (Decimal(str(ref[a])) if a in ref else None) for a in assets}
+        day, step = start, max(1, (end - start).days // 600 + 1)      # at most ~600 points
+        while day <= end:
+            for a in assets:
+                running[a] += daily[a].get(day, Decimal(0))
+                s = series.get(a)
+                while s and price_idx[a] < len(s) and s[price_idx[a]][0] <= day:
+                    last_price[a] = Decimal(str(s[price_idx[a]][1]))
+                    price_idx[a] += 1
+            if (day - start).days % step == 0 or day == end or day in daily.get("eth", {}):
+                usd = sum((running[a] * last_price[a]) for a in assets
+                          if last_price.get(a) is not None and running[a] > 0)
+                history.append({"day": day, "usd": round(usd, 2)})
+            day += timedelta(days=1)
+
+    # Is our ETH balance right? Compare with the chain.
+    verification = None
+    if verify and settings.etherscan_api_key:
+        try:
+            onchain = Decimal(explorer_client(settings).eth_balance(address)) / Decimal(10 ** 18)
+            computed = bal.get("eth", Decimal(0))
+            verification = {"eth_onchain": onchain, "eth_from_history": computed,
+                            "matches": abs(onchain - computed) <= Decimal("0.0001")}
+        except Exception as exc:
+            log.info("ETH balance check failed for %s: %s", address, exc)
+
+    cps = queries.counterparties(conn, address, direction="both", limit=100)
+    entities: dict[str, dict] = {}
+    for c in cps:
+        key = c["label"] or c["counterparty"]
+        e = entities.setdefault(key, {"entity": c["label"] or c["counterparty"], "category": c["category"],
+                                      "is_labelled": bool(c["label"]), "wallets": 0, "transfers": 0,
+                                      "usd_in": Decimal(0), "usd_out": Decimal(0)})
+        e["wallets"] += 1
+        e["transfers"] += c["transfers"]
+        e["usd_in"] += c["usd_in_approx"]
+        e["usd_out"] += c["usd_out_approx"]
+    for e in entities.values():
+        e["usd_net"] = e["usd_in"] - e["usd_out"]
+    first = queries.first_native_inflows(conn, [address]).get(address)
+    safe = None
+    row = conn.execute("SELECT is_safe, owners, threshold FROM contract_owners WHERE address = %s",
+                       (address,)).fetchone()
+    if row and row[0]:
+        safe = {"owners": row[1], "threshold": row[2]}
+    elif settings.etherscan_api_key:
+        from tracex.sources.safe import make_owner_lookup
+        try:
+            safe = make_owner_lookup(conn, explorer_client(settings))(address)
+        except Exception:
+            safe = None
+    return {
+        "address": address,
+        "label": queries.wallet_label(conn, address),
+        "summary": queries.wallet_summary(conn, address),
+        "history_complete": bool(state and state["complete"]),
+        "safe": safe,
+        "first_funder": first,
+        "holdings": holdings,
+        "holdings_note": ("Worked out from the wallet's full transfer history (ETH also minus gas). "
+                          "Rebasing tokens such as stETH can drift from the live balance."),
+        "eth_balance_check": verification,
+        "balance_history": history,
+        "counterparties": cps,
+        "entities": sorted(entities.values(), key=lambda e: e["usd_in"] + e["usd_out"], reverse=True),
+        "transfers": sorted(rows, key=lambda r: r["block_time"], reverse=True),
+        "swaps": _swaps_from(rows),
+        "contract_calls": queries.contract_calls(conn, address),
+    }

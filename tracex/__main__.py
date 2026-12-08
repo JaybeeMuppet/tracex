@@ -10,6 +10,7 @@
     uv run python -m tracex origins 0xADDRESS       backward trace: where the money came from
     uv run python -m tracex prices                  fetch daily USD prices for the days in the data
     uv run python -m tracex report 0xADDR [0xADDR..] investigation report: report.md (--json report.json)
+    uv run python -m tracex refresh                 update every ingested wallet and prices (daily job)
 
     uv run uvicorn tracex.api:app                   REST API, docs at http://127.0.0.1:8000/docs
     uv run python -m tracex.mcp_server              MCP server for Claude Desktop (stdio)
@@ -207,6 +208,32 @@ def cmd_prices(settings, args):
     print(f"Daily prices: {added} rows added." if added else "Daily prices already up to date.")
 
 
+def cmd_refresh(settings, args):
+    """Bring already-ingested wallets up to date (each resumes from its own checkpoint), then prices.
+    Meant to run on a schedule (see .github/workflows/refresh.yml)."""
+    from tracex import service
+    from tracex.engine import queries
+    with connect(settings.database_url) as conn:
+        migrate(conn)
+        wallets = [normalize_address(a) for a in args.wallets] if args.wallets else \
+            queries.stale_wallets(conn, args.older_than_hours, args.limit)
+        print(f"Refreshing {len(wallets)} wallet(s)")
+        client, ok, failed, new_rows = service.explorer_client(settings), 0, 0, 0
+        from tracex import ingest as _ingest
+        ingest_wallet = _ingest.ingest_wallet            # looked up at call time (patchable in tests)
+        for a in wallets:
+            try:
+                summary = ingest_wallet(conn, client, settings, a, max_rows=service.INGEST_ROWS)
+                new_rows += sum(r.inserted for r in summary.endpoints.values())
+                ok += 1
+            except Exception as exc:          # one wallet failing must not stop the rest
+                failed += 1
+                logging.getLogger(__name__).warning("Refresh of %s failed: %s", a, exc)
+        prices = service.refresh_prices(conn)
+    print(f"Done: {ok} refreshed ({new_rows} new rows), {failed} failed, {prices} daily prices added.")
+    return 1 if failed and not ok else 0
+
+
 def cmd_report(settings, args):
     import json
     from tracex import service
@@ -266,6 +293,10 @@ def main():
             p.add_argument("--title")
             p.add_argument("--backward", action="store_true", help="report where the funds came from")
     sub.add_parser("prices", help="fetch daily USD prices (DefiLlama) for the days in the data")
+    p = sub.add_parser("refresh", help="bring ingested wallets up to date, then prices (for a daily schedule)")
+    p.add_argument("wallets", nargs="*", help="only these wallets (default: every wallet due a refresh)")
+    p.add_argument("--older-than-hours", type=int, default=20)
+    p.add_argument("--limit", type=int, default=200)
     p = sub.add_parser("dbt", help="run dbt (default: build) with the connection from DATABASE_URL")
     p.add_argument("dbt_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -276,7 +307,7 @@ def main():
     from tracex.engine.queries import ModelsMissing
     commands = {"migrate": cmd_migrate, "ingest": cmd_ingest, "status": cmd_status, "dbt": cmd_dbt,
                 "history": cmd_history, "counterparties": cmd_counterparties, "trace": cmd_trace,
-                "origins": cmd_origins, "prices": cmd_prices, "report": cmd_report}
+                "origins": cmd_origins, "prices": cmd_prices, "report": cmd_report, "refresh": cmd_refresh}
     try:
         return commands[args.command](settings, args)
     except ModelsMissing as exc:

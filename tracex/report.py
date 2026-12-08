@@ -126,6 +126,9 @@ def build_report(t: TraceResult, title: str | None = None) -> dict:
         "scope": {
             "question": "Where did the money go?" if forward else "Where did the money come from?",
             "direction": t.direction, "starting_wallets": t.sources, "value_date": t.value_date,
+            "investigation_period": {
+                "from": min((e.first_time for e in t.edges if e.first_time), default=None),
+                "to": max((e.last_time for e in t.edges if e.last_time), default=None)},
             "settings": {"max_hops": t.config.max_hops, "top_counterparties": t.config.top_n,
                          "min_usd": t.config.min_usd, "asset": t.config.asset,
                          "known_case_wallets": list(t.config.stop_at)},
@@ -171,6 +174,8 @@ def to_markdown(r: dict) -> str:
              "| Scope | |", "| --- | --- |",
              f"| Starting wallets | {', '.join(f'`{a}`' for a in s['starting_wallets'])} |",
              f"| Direction | {s['direction']} |",
+             f"| Investigation period | {(s['investigation_period']['from'] or '-')[:10]} to "
+             f"{(s['investigation_period']['to'] or '-')[:10]} (first to last traced transfer) |",
              f"| Hops, counterparties per wallet, threshold | {s['settings']['max_hops']}, "
              f"{s['settings']['top_counterparties']}, ${s['settings']['min_usd']:,.0f} |",
              f"| Coverage | {s['coverage']['wallets']} wallets, {s['coverage']['transfers']} transfers, "
