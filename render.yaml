@@ -17,7 +17,7 @@ services:
       - key: ETHERSCAN_API_KEY     # secret
         sync: false
       - key: TRACEX_DASHBOARD_INGEST
-        value: "0"                 # public demo: only wallets already in the database
+        value: "1"                 # public demo: only wallets already in the database
 
   - type: web
     name: tracex-api
@@ -35,4 +35,4 @@ services:
       - key: ETHERSCAN_API_KEY
         sync: false
       - key: TRACEX_API_INGEST
-        value: "0"
+        value: "1"
